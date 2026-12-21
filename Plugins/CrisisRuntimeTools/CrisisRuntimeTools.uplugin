@@ -1,0 +1,19 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "Crisis Runtime Tools",
+	"Description": "Minimal runtime helper for CRISIS VR: writes debrief exports (JSON/CSV text) to Saved/CrisisExports. No network, no arbitrary paths.",
+	"Category": "Other",
+	"CreatedBy": "CRISIS VR",
+	"CanContainContent": false,
+	"EnabledByDefault": true,
+	"Plugins": [ { "Name": "Niagara", "Enabled": true } ],
+	"Modules": [
+		{
+			"Name": "CrisisRuntimeTools",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}
