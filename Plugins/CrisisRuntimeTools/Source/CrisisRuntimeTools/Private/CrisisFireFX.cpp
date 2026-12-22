@@ -441,12 +441,62 @@ void ACrisisFXDirector::BeginPlay()
 {
 	Super::BeginPlay();
 	SetActorTickInterval(PollSeconds);
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		const FString ClassName = It->GetClass()->GetName();
+		if (ClassName == TEXT("BP_ElectricalPanel_C"))
+		{
+			ElectricalPanels.Add(*It);
+		}
+		else if (ClassName == TEXT("BP_FireHazard_C"))
+		{
+			FireZones.Add(*It);
+		}
+	}
 	ApplyQuality();
 	Apply();
+	UpdateElectricalPanels();
+}
+
+void ACrisisFXDirector::UpdateElectricalPanels()
+{
+	constexpr float Margin = 150.f;
+	for (const TWeakObjectPtr<AActor>& Panel : ElectricalPanels)
+	{
+		if (!Panel.IsValid())
+		{
+			continue;
+		}
+		bool bInFire = false;
+		for (const TWeakObjectPtr<AActor>& Zone : FireZones)
+		{
+			if (!Zone.IsValid() || !ReadActive(Zone.Get(), false))
+			{
+				continue;
+			}
+			const FStructProperty* ExtentProp = FindFProperty<FStructProperty>(Zone->GetClass(), TEXT("ZoneExtent"));
+			if (!ExtentProp || ExtentProp->Struct != TBaseStructure<FVector>::Get())
+			{
+				continue;
+			}
+			const FVector Extent = *ExtentProp->ContainerPtrToValuePtr<FVector>(Zone.Get());
+			const FVector Local = Zone->GetActorTransform().InverseTransformPosition(Panel->GetActorLocation()).GetAbs();
+			if (Local.X <= Extent.X + Margin && Local.Y <= Extent.Y + Margin && Local.Z <= Extent.Z + Margin)
+			{
+				bInFire = true;
+				break;
+			}
+		}
+		if (const FNameProperty* EventProp = FindFProperty<FNameProperty>(Panel->GetClass(), TEXT("InteractionEventId")))
+		{
+			EventProp->SetPropertyValue_InContainer(Panel.Get(), bInFire ? FName(TEXT("ElectricalPanelTampered")) : FName(TEXT("ElectricalPanelIsolated")));
+		}
+	}
 }
 
 void ACrisisFXDirector::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	Apply();
+	UpdateElectricalPanels();
 }

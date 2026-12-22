@@ -167,6 +167,10 @@ public:
 
 private:
 	void ApplyQuality();
+	/** An electrical panel is only a mistake while it stands in an active fire zone; elsewhere switching it off is neutral. */
+	void UpdateElectricalPanels();
+	TArray<TWeakObjectPtr<AActor>> ElectricalPanels;
+	TArray<TWeakObjectPtr<AActor>> FireZones;
 	TMap<TWeakObjectPtr<AActor>, bool> LastState;
 	float Clock = 0.f;
 };

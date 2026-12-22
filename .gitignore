@@ -15,28 +15,13 @@
 # Editor-local content
 /Content/Developers/
 /Content/Collections/
-/Content/Backups/
-/Content/MainMenu/_Probe/
 
-# Local only
-/Backups/
-/Docs/
-/Tools/
-/Plugins/CrisisEditorTools/
-/Plugins/UnrealMCP/
-/.claude/
-CLAUDE.md
-__pycache__/
-
-# Unused engine template content and effect experiments
+# Unused engine template content
 /Content/Weapons/
 /Content/LevelPrototyping/
 /Content/VRSpectator/
 /Content/XRFramework/Levels/
 /Content/EmergencySimulator/Maps/
-/Content/VFX/Fire/Niagara/NS_Bis*.uasset
-/Content/VFX/Fire/Niagara/NS_Probe*.uasset
-/Content/VFX/Fire/Niagara/NS_Fire_Test.uasset
 /Content/XRFramework/Blueprints/BP_Grabbable_SmallCube.uasset
 /Content/XRFramework/Blueprints/BP_Pistol.uasset
 /Content/XRFramework/Materials/MI_VRColorway.uasset
