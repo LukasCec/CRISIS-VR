@@ -187,12 +187,12 @@ void UCrisisDoorHandleComponent::ResolvePawn()
 
 float UCrisisDoorHandleComponent::ReadGrip(bool bRight) const
 {
+	return ((bRight && bDebugGripRight) || (!bRight && bDebugGripLeft)) ? 1.f : GripValue(GetWorld(), bRight);
+}
+
+float UCrisisDoorHandleComponent::GripValue(UWorld* W, bool bRight)
+{
 	float V = 0.f;
-	if ((bRight && bDebugGripRight) || (!bRight && bDebugGripLeft))
-	{
-		V = 1.f;
-	}
-	UWorld* W = GetWorld();
 	APlayerController* PC = W ? UGameplayStatics::GetPlayerController(W, 0) : nullptr;
 	if (PC)
 	{
@@ -254,8 +254,61 @@ void UCrisisDoorHandleComponent::Pulse(int32 Hand, float Amplitude, float Second
 	PulseEnd[Hand] = W->GetTimeSeconds() + Seconds;
 }
 
+void UCrisisDoorHandleComponent::BlowOpen(float Speed)
+{
+	if (HeldHand >= 0)
+	{
+		EndHold();
+	}
+	const float Side = OpenAngle >= 0.f ? 1.f : -1.f;
+	bLocked = false;
+	bPinned = false;
+	bOpenReported = true;
+	if (FMath::Abs(DoorAngle) < SnapCloseAngle + 1.f)
+	{
+		DoorAngle = Side * (SnapCloseAngle + 1.f);
+	}
+	Omega = Side * Speed;
+	StopRestitution = 0.05f;     // slams into the wall and stays there instead of swinging back
+}
+
+bool UCrisisDoorHandleComponent::MoveByOther(bool bOpen)
+{
+	if (bLocked || HeldHand >= 0)
+	{
+		return false;
+	}
+	const float Side = OpenAngle >= 0.f ? 1.f : -1.f;
+	bByOther = true;
+	bPinned = false;
+	if (bOpen)
+	{
+		if (FMath::Abs(DoorAngle) < SnapCloseAngle + 1.f)
+		{
+			DoorAngle = Side * (SnapCloseAngle + 1.f);
+		}
+		Omega = Side * 190.f;
+	}
+	else
+	{
+		Omega = -Side * 130.f;
+	}
+	return true;
+}
+
+FVector UCrisisDoorHandleComponent::GetFreeEdge() const
+{
+	const AActor* Owner = GetOwner();
+	return Owner->GetActorLocation() + Owner->GetActorRotation().RotateVector(FVector(0, DoorWidth, 0));
+}
+
 void UCrisisDoorHandleComponent::FireEvent(int32 Kind)
 {
+	if (bByOther && Kind < 2)
+	{
+		bByOther = Kind == 0;      // a closed door is the player's again
+		return;
+	}
 	AActor* Owner = GetOwner();
 	if (UFunction* F = Owner ? Owner->FindFunction(TEXT("DoorHandleEvent")) : nullptr)
 	{
@@ -280,6 +333,7 @@ static void SetGraspPose(USceneComponent* Mesh, float Alpha)
 
 void UCrisisDoorHandleComponent::BeginHold(int32 Hand, int32 Side)
 {
+	bByOther = false;
 	FHandRef& H = Hands[Hand];
 	HeldHand = Hand;
 	HeldSide = Side;

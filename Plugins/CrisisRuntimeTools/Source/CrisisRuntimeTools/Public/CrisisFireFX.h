@@ -68,6 +68,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fire") int32 Seed = 1;
 	/** 0..1 multiplies light and flame brightness; can be driven at runtime (fire growing / dying). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fire", meta = (ClampMin = "0", ClampMax = "1")) float Intensity = 1.0f;
+	/** Light only: lower it in levels with dimmer lamps, the flames stay the same. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fire") float LightScale = 1.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fire") bool bSparks = false;
 	/** Only one fire per room should cast shadows (engine limit on overlapping shadowed movable lights). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Fire") bool bCastLightShadows = true;
@@ -90,6 +92,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Damage") float DamageSpeed = 1.f;
 
 	UFUNCTION(BlueprintCallable, Category = "Fire") void SetFireActive(bool bActive);
+	/** Not part of this session; the linked hazard no longer lights it. */
+	void Withdraw() { bExtinguished = true; bSuppressionFinalized = true; SuppressionProgress = 1.f; VisualFireStrength = 0.f; SetFireActive(false); }
 	/** Session-only training suppression. Does not modify preset defaults or award points. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Fire|Suppression") bool bExtinguished = false;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Fire|Suppression") float SuppressionProgress = 0.f;

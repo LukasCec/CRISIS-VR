@@ -34,6 +34,20 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Crisis|Door")
 	void SetDoorLocked(bool bNewLocked);
 
+	/** The door is thrown open by pressure behind it (not by the player, so no player event is reported). */
+	UFUNCTION(BlueprintCallable, Category = "Crisis|Door")
+	void BlowOpen(float Speed = 420.f);
+
+	/** Somebody else (not the player) opens or closes the door; no player event is reported. A locked or held door does not move. */
+	bool MoveByOther(bool bOpen);
+	/** Squeeze of a hand on any supported controller, 0..1. */
+	static float GripValue(UWorld* W, bool bRight);
+	/** Floor point under the free edge of the leaf. */
+	FVector GetFreeEdge() const;
+
+	UFUNCTION(BlueprintPure, Category = "Crisis|Door")
+	bool IsDoorLocked() const { return bLocked; }
+
 	UFUNCTION(BlueprintPure, Category = "Crisis|Door")
 	bool IsDoorOpen() const { return bOpenReported; }
 
@@ -124,6 +138,7 @@ private:
 	int32 HeldSide = 0;
 	bool bUnlatched = false;
 	bool bLocked = false;
+	bool bByOther = false;
 	bool bOpenReported = false;
 	bool bLockedReportedThisGrab = false;
 	bool bVisualsBuilt = false;

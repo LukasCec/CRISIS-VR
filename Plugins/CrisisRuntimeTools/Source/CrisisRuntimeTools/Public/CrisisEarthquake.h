@@ -14,6 +14,8 @@ USTRUCT(BlueprintType) struct CRISISRUNTIMETOOLS_API FCrisisQuakePreset {
  UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Preset") TArray<float> Durations;
  /** Static scenario: one of these spawn tags is chosen at random per session (SpawnId is the fallback). */
  UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Preset") TArray<FName> SpawnCandidates;
+ /** Level 1 keeps the light on. */
+ UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Preset") bool bPowerFails=true;
 };
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FQuakePhaseChanged,ECrisisQuakePhase,NewPhase);
 UCLASS(Blueprintable) class CRISISRUNTIMETOOLS_API ACrisisEarthquakeController:public AActor {
@@ -42,8 +44,19 @@ public:
  UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category="Earthquake|Actions") bool bPowerIsolated=false;
  UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category="Earthquake|Actions") bool bGasShutOff=false;
  UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category="Earthquake|Actions") bool bFlashlight=false;
+ /** First aid is an activity: stay close with a hand at the person. Seconds with / without a first-aid kit. */
+ UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Earthquake|Actions") float AidSecondsWithKit=8;
+ UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Earthquake|Actions") float AidSecondsWithoutKit=16;
+ UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category="Earthquake|Actions") bool bFirstAidKit=false;
+ UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category="Earthquake|Actions") float AidProgress=0;
+ /** 0 press / listen, 1 bandage / turn on the side. */
+ UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category="Earthquake|Actions") int32 AidStage=0;
+ /** Calm phase: everyday errand items taken so far. The first one brings the tremor a few seconds later. */
+ UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category="Earthquake|Actions") int32 ErrandItems=0;
  UFUNCTION(BlueprintCallable,Category="Earthquake|Power") void FailPower();
  UFUNCTION(BlueprintCallable,Category="Earthquake") void AdvancePhase();
+ /** One more aftershock during the evacuation (at most twice per session). */
+ UFUNCTION(BlueprintCallable,Category="Earthquake") bool StartExtraAftershock();
  UFUNCTION(BlueprintCallable,Category="Earthquake|Validation") void RebuildNavigation();
  UFUNCTION(BlueprintCallable,Category="Earthquake") void HandleAction(FName ActionId,AActor* SourceActor);
  UFUNCTION(BlueprintCallable,Category="Earthquake") void ReportEvent(FName EventId,AActor* SourceActor);
@@ -58,6 +71,14 @@ public:
  FVector PlayerPoint() const;
  float GetIntensity() const;
 private:
+ UPROPERTY(Transient) TObjectPtr<AActor> AidTarget;
+ UPROPERTY(Transient) TObjectPtr<class UTextRenderComponent> AidText;
+ UPROPERTY(Transient) TArray<TObjectPtr<AActor>> AidDone;
+ UPROPERTY(Transient) TObjectPtr<class ACrisisDangerSystem> Danger;
+ FVector AidHand[2]={FVector::ZeroVector,FVector::ZeroVector};
+ TArray<TWeakObjectPtr<UTextRenderComponent>> InjuredLabels;
+ bool bLabelsSearched=false;
+ void UpdateAid(float Dt); bool HandNear(const FVector& Point,float Radius) const;
  UPROPERTY(Transient) TObjectPtr<AActor> Manager;
  UPROPERTY(Transient) TObjectPtr<AActor> CoverActor;
  UPROPERTY() TObjectPtr<UAudioComponent> Rumble;
@@ -65,7 +86,7 @@ private:
  UPROPERTY(Transient) TArray<TObjectPtr<ULightComponent>> MainLights;
  UPROPERTY(Transient) TArray<TObjectPtr<ULightComponent>> EmergencyLights;
  int32 Stage=0; bool bStarted=false,bStopped=false,bHadMainShock=false,bCoverExplicit=false; float CoverSeconds=0;
- bool bExposureOpen=false,bFlickering=false; float FlickerClock=0;
+ int32 ExtraAftershocks=0; bool bExposureOpen=false,bFlickering=false; float FlickerClock=0;
  void UpdateExposure(bool Open);
  void ApplyPhase(); void StopEffects(); void GiveTorch(); void Collect(AActor* Source);
 };
@@ -103,6 +124,10 @@ public:
  /** Actors revealed / hidden when this element triggers (shards, rubble, sparks, dust, lights, glass panes, injured person). */
  UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Quake") TArray<TObjectPtr<AActor>> ShowOnTrigger;
  UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Quake") TArray<TObjectPtr<AActor>> HideOnTrigger;
+ /** Not zero: the HideOnTrigger parts sag by this rotation during the main shock, around HangPivot (relative to this actor). */
+ UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Quake") FRotator HangRotation=FRotator::ZeroRotator;
+ UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Quake") FVector HangPivot=FVector::ZeroVector;
+ UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Quake") float HangDelay=10;
  /** Needs the gas supply: never triggers once the gas valve was closed. */
  UPROPERTY(EditAnywhere,BlueprintReadWrite,Category="Quake") bool bRequiresGas=false;
  /** Needs mains power: the risk stops once the breaker was switched off. */
@@ -122,6 +147,6 @@ public:
  UFUNCTION(BlueprintPure,Category="Quake") bool IsRiskActive() const;
 private:
  UPROPERTY(Transient) TObjectPtr<ACrisisEarthquakeController> Controller;
- float FallClock=0,Exposure=0; bool bWarned=false,bImpactLogged=false,bAvoided=false,bCompleted=false,bExitTried=false,bSuppressed=false,bIsolatedApplied=false;
+ void Hang(); float FallClock=0,Exposure=0; bool bHanging=false,bWarned=false,bImpactLogged=false,bAvoided=false,bCompleted=false,bExitTried=false,bSuppressed=false,bIsolatedApplied=false;
  void Build(); bool Enabled() const; bool Isolated() const; void Reveal(bool bOn); FName EventName(const TCHAR* Default) const;
 };

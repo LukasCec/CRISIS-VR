@@ -138,7 +138,7 @@ void ACrisisFireSource::Build()
 	}
 
 	const FFireSizeInfo Info = GetInfo(Size);
-	BaseIntensity = Info.Intensity * SizeScale;
+	BaseIntensity = Info.Intensity * SizeScale * LightScale;
 	Light->SetRelativeLocation(FVector(0.f, 0.f, 70.f * SizeScale + 20.f));
 	Light->SetIntensity(BaseIntensity * Intensity);
 	Light->SetAttenuationRadius(FMath::Min(950.f, Info.Radius * FMath::Max(0.7f, SizeScale) * 1.6f));
@@ -386,7 +386,14 @@ void ACrisisFXDirector::ApplyQuality()
 		A->GetComponents<UNiagaraComponent>(Comps);
 		for (UNiagaraComponent* C : Comps)
 		{
-			bOn ? C->Activate() : C->DeactivateImmediate();
+			if (!bOn)
+			{
+				C->DeactivateImmediate();
+			}
+			else if (!A->ActorHasTag(TEXT("FX_Base")))      // corridor haze is started by the smoke simulation
+			{
+				C->Activate();
+			}
 		}
 		A->SetActorHiddenInGame(!bOn);
 	}
