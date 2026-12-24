@@ -23,7 +23,50 @@ enum class ECrisisToolKind : uint8
 	/** Gas detector: beeps faster the more gas is in the air. */
 	GasDetector,
 	/** Key for the main gas valve: put on and turned by a quarter. */
-	ValveKey
+	ValveKey,
+	/** Fire blanket: spread with both hands and laid over a small fire. */
+	FireBlanket,
+	/** Emergency hammer: breaks the marked glass near its edge. */
+	EmergencyHammer
+};
+
+/** Safety glass in the outer wall that may be broken in an emergency. The middle gives way last, the edge first. */
+UCLASS(Blueprintable)
+class CRISISRUNTIMETOOLS_API ACrisisBreakGlass : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ACrisisBreakGlass();
+
+	/** Width along local Y and height, in cm. The origin is the middle of the lower edge. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glass") FVector2D Size = FVector2D(320, 300);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glass") TObjectPtr<UMaterialInterface> GlassMaterial;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glass") TObjectPtr<UMaterialInterface> TextMaterial;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glass") TObjectPtr<UMaterialInterface> CrackMaterial;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glass") TObjectPtr<class UStaticMesh> ShardMesh;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glass") TObjectPtr<USoundBase> HitSound;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Glass") TObjectPtr<USoundBase> BreakSound;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Glass") bool bBroken = false;
+	/** 1 = gives way. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Glass") float Damage = 0.f;
+
+	/** The tip of the hammer moved from one point to the other. Returns true when it struck the pane. */
+	bool Strike(const FVector& From, const FVector& To, float Dt);
+	UFUNCTION(BlueprintCallable, Category = "Glass") void Shatter(bool bQuiet = false);
+
+	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void BeginPlay() override;
+
+private:
+	void Shape();
+
+	UPROPERTY(VisibleAnywhere, Category = "Glass") TObjectPtr<UStaticMeshComponent> Pane;
+	UPROPERTY(VisibleAnywhere, Category = "Glass") TObjectPtr<UTextRenderComponent> Label;
+	UPROPERTY(VisibleAnywhere, Category = "Glass") TObjectPtr<UStaticMeshComponent> ShardsIn;
+	UPROPERTY(VisibleAnywhere, Category = "Glass") TObjectPtr<UStaticMeshComponent> ShardsOut;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Cracks;
+	double LastHit = -10.0;
 };
 
 /** A small tool carried in one hand. It stays where it is let go. */
@@ -54,6 +97,11 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Tool") FVector GetToolLocation() const;
 
+	void Remember(struct FCrisisMoment& Out) const;
+	void Recall(const struct FCrisisMoment& In);
+	/** The blanket is held open between both hands. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Tool") bool bSpread = false;
+
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -65,6 +113,14 @@ private:
 	bool SealDoor(const FVector& At);
 	void UpdateDetector(float Dt);
 	void UpdateKey(const USceneComponent* Hand);
+	void UpdateBlanket(const FVector& Own, const FVector& Other, bool bBoth, float Dt);
+	void UpdateHammer(float Dt);
+	/** The blanket lies over what burned. */
+	void Drape(const FTransform& At);
+	bool bMoved = false, bTooBig = false;
+	float CoverClock = 0.f;
+	FVector LastTip = FVector::ZeroVector;
+	UPROPERTY(Transient) TArray<TObjectPtr<ACrisisBreakGlass>> Panes;
 	FVector BodySize() const;
 
 	UPROPERTY(VisibleAnywhere, Category = "Tool") TObjectPtr<UStaticMeshComponent> Plate;

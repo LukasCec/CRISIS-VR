@@ -67,6 +67,8 @@ public:
 	/** Does what the point is for, as if a hand had done it. */
 	UFUNCTION(BlueprintCallable, Category = "Point") void Use();
 	UFUNCTION(BlueprintCallable, Category = "Point") void Knock();
+	/** Switches the light of the room in front. */
+	void SwitchLight();
 	/** How far a hand has rolled around the front axis of the point. */
 	float HandAngle(const USceneComponent* Hand) const;
 
@@ -167,6 +169,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Gas") void Simulate(float Seconds);
 	/** A spark. Returns true when the mixture went off. */
 	UFUNCTION(BlueprintCallable, Category = "Gas") bool Spark(FVector At, FName EventId);
+	void Remember(struct FCrisisMoment& Out) const;
+	void Recall(const struct FCrisisMoment& In);
 	bool ValveInFire() const { return Presets.IsValidIndex(ActivePresetIndex) && Presets[ActivePresetIndex].bValveInFire; }
 	void CloseTap();
 	void CloseMain();

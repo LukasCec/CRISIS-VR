@@ -50,6 +50,10 @@ void ACrisisDangerSystem::BeginFlow()
 		{
 			Gas = G;
 		}
+		else if (It->ActorHasTag(TEXT("Window")))
+		{
+			Windows.Add(It->GetComponentsBoundingBox(true));
+		}
 	}
 	NextQuiet = FMath::FRandRange(QuietMin, QuietMax);
 	// comfort setting from the menu; an older save without it keeps full strength
@@ -401,6 +405,12 @@ bool ACrisisDangerSystem::StartLightFailure()
 	{
 		return false;
 	}
+	DarkenFailing();
+	return true;
+}
+
+void ACrisisDangerSystem::DarkenFailing()
+{
 	FailClock = 0.f;
 	FailingLights.Reset();
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
@@ -413,7 +423,6 @@ bool ACrisisDangerSystem::StartLightFailure()
 			}
 		}
 	}
-	return true;
 }
 
 void ACrisisDangerSystem::UpdateLights(float Dt)
@@ -471,7 +480,11 @@ void ACrisisDangerSystem::UpdateLights(float Dt)
 			}
 		}
 	}
-	Report(TEXT("LightsFailed"));
+	if (!bQuietLights)
+	{
+		Report(TEXT("LightsFailed"));
+	}
+	bQuietLights = false;
 	FailingSpaces.Reset();
 	FailingLights.Reset();
 }
@@ -531,6 +544,12 @@ void ACrisisDangerSystem::UpdateFlow(float Dt)
 	{
 		return;
 	}
+	SampleAir(Dt);
+	if (UpdateCalm(Dt))
+	{
+		return;
+	}
+	UpdateMoments(Dt);
 	UpdateCall(Dt);
 	UpdateRollCall(Dt);
 	if (RollStep >= 0)
@@ -542,6 +561,7 @@ void ACrisisDangerSystem::UpdateFlow(float Dt)
 		return;
 	}
 	UpdateShelter(Dt);
+	UpdateSignal(Dt);
 	UpdateDirector(Dt);
 	UpdateLights(Dt);
 }

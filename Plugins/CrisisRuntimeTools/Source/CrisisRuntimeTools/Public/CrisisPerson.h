@@ -84,6 +84,9 @@ public:
 	FVector StartPoint = FVector::ZeroVector;
 	/** Takes the person out of this session (another storey, or a situation that was not chosen). */
 	void Withdraw();
+	/** Saved situations of a fire session. */
+	void Remember(struct FCrisisMomentPerson& Out) const;
+	void Recall(const struct FCrisisMomentPerson& In);
 	/** Somebody knocked: comes out to the player. */
 	void Summon();
 
@@ -100,6 +103,8 @@ private:
 	void SetState(ECrisisPersonState New);
 	/** Down on the floor with the arms over the head. */
 	void Duck(bool bDown);
+	/** Chooses what the body does and where the head turns. */
+	void UpdateBody(const FVector& Head, float PlayerFloor);
 	void UpdatePasserby(float Dt, const FVector& Head, float Flat, bool bLevel);
 	bool IsStartled(const FVector& Head) const;
 	void PlanWay(bool bBlind);
@@ -110,6 +115,7 @@ private:
 	void UpdateStubborn(float Dt, const class UCameraComponent* Cam, float Flat, bool bLevel);
 	void UpdateInjured(float Dt, const FVector& Head, float Flat, bool bLevel);
 	void BuildWheelchair();
+	bool bChair = false;
 	void UpdateWheelchair(float Dt, const class UCameraComponent* Cam, float Flat, bool bLevel);
 	void UpdateHiding(float Dt, const FVector& Head, float Flat, bool bLevel);
 	bool SeesPlayer(const FVector& Head) const;
@@ -120,7 +126,6 @@ private:
 
 	UPROPERTY(Transient) TObjectPtr<UTextRenderComponent> Speech;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> SpeechBack;
-	UPROPERTY(Transient) TObjectPtr<class UPoseableMeshComponent> DuckPose;
 	TArray<FVector> Way;
 	FVector LastSpot = FVector::ZeroVector;
 	int32 WayAt = 0, Talked = 0, Tries = 0;

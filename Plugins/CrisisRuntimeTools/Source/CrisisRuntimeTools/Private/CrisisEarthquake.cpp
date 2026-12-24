@@ -1,5 +1,6 @@
 #include "CrisisEarthquake.h"
 #include "CrisisLanguage.h"
+#include "CrisisMoment.h"
 #include "CrisisDanger.h"
 #include "CrisisProfile.h"
 #include "Components/TextRenderComponent.h"
@@ -35,7 +36,7 @@ void SetReal(UObject* O,const TCHAR* N,double V){if(auto* P=O?FindFProperty<FNum
 void LockDoor(AActor* Door){if(!Door)return;if(auto* F=Door->FindFunction(TEXT("SetLocked"))){FStructOnScope Args(F);for(TFieldIterator<FBoolProperty>P(F);P;++P)if(P->HasAnyPropertyFlags(CPF_Parm))P->SetPropertyValue_InContainer(Args.GetStructMemory(),true);Door->ProcessEvent(F,Args.GetStructMemory());}}
 }
 ACrisisEarthquakeController::ACrisisEarthquakeController(){SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));Rumble=CreateDefaultSubobject<UAudioComponent>(TEXT("Rumble"));Rumble->SetupAttachment(RootComponent);Rumble->bAutoActivate=false;PrimaryActorTick.bCanEverTick=true;PrimaryActorTick.TickInterval=.1f;}
-void ACrisisEarthquakeController::PostInitializeComponents(){Super::PostInitializeComponents();if(!GetWorld()->IsGameWorld())return;auto* GI=GetGameInstance();SetInt(GI,TEXT("SelectedScenario"),3);SetBool(GI,TEXT("bScenarioSelectionValid"),true);if(Int(GI,TEXT("SelectedMode"))==0)SetInt(GI,TEXT("SelectedMode"),1);SetBool(GI,TEXT("bModeSelectionValid"),true);if(auto*Prof=GI?GI->GetSubsystem<UCrisisProfile>():nullptr){const int32 I=UCrisisProfile::PresetForLevel(3,Prof->GetLevel(3));if(Presets.IsValidIndex(I))AdaptivePresetIndex=I;}ActivePresetIndex=Int(GI,TEXT("SelectedMode"))==2?AdaptivePresetIndex:StaticPresetIndex;if(Bool(GI,TEXT("bRetryPresetValid")))ActivePresetIndex=Int(GI,TEXT("RetryPresetIndex"),ActivePresetIndex);ActivePresetIndex=FMath::Clamp(ActivePresetIndex,0,FMath::Max(0,Presets.Num()-1));SetBool(GI,TEXT("bRetryPresetValid"),false);if(Presets.IsValidIndex(ActivePresetIndex)){const auto&P=Presets[ActivePresetIndex];ChosenSpawn=P.SpawnCandidates.Num()?P.SpawnCandidates[FMath::RandRange(0,P.SpawnCandidates.Num()-1)]:P.SpawnId;}}
+void ACrisisEarthquakeController::PostInitializeComponents(){Super::PostInitializeComponents();if(!GetWorld()->IsGameWorld())return;auto* GI=GetGameInstance();SetInt(GI,TEXT("SelectedScenario"),3);SetBool(GI,TEXT("bScenarioSelectionValid"),true);UCrisisProfile::ApplyGroupMode(GI);if(Int(GI,TEXT("SelectedMode"))==0)SetInt(GI,TEXT("SelectedMode"),1);SetBool(GI,TEXT("bModeSelectionValid"),true);if(auto*Prof=GI?GI->GetSubsystem<UCrisisProfile>():nullptr){const int32 I=UCrisisProfile::PresetForLevel(3,Prof->GetLevel(3));if(Presets.IsValidIndex(I))AdaptivePresetIndex=I;}ActivePresetIndex=Int(GI,TEXT("SelectedMode"))==2?AdaptivePresetIndex:StaticPresetIndex;if(Bool(GI,TEXT("bRetryPresetValid")))ActivePresetIndex=Int(GI,TEXT("RetryPresetIndex"),ActivePresetIndex);ActivePresetIndex=FMath::Clamp(ActivePresetIndex,0,FMath::Max(0,Presets.Num()-1));SetBool(GI,TEXT("bRetryPresetValid"),false);if(Presets.IsValidIndex(ActivePresetIndex)){const auto&P=Presets[ActivePresetIndex];ChosenSpawn=P.SpawnCandidates.Num()?P.SpawnCandidates[FMath::RandRange(0,P.SpawnCandidates.Num()-1)]:P.SpawnId;}}
 void ACrisisEarthquakeController::BeginPlay(){Super::BeginPlay();Rumble->SetSound(RumbleSound);Phase=ECrisisQuakePhase::Calm;
  // Mains / emergency circuits are found by actor tag; emergency lights stay dark until the mains fail.
  for(TActorIterator<AActor>It(GetWorld());It;++It){const bool Main=It->ActorHasTag(TEXT("MainPower")),Emerg=It->ActorHasTag(TEXT("EmergencyPower"));if(!Main&&!Emerg)continue;TArray<ULightComponent*>Ls;It->GetComponents(Ls);for(ULightComponent*L:Ls){(Main?MainLights:EmergencyLights).Add(L);if(Emerg)L->SetVisibility(false);}}}
@@ -163,12 +164,7 @@ void ACrisisEarthquakeController::UpdateAid(float Dt)
 	AidText->SetVisibility(false);
 	if (bUnconscious)
 	{
-		if (UStaticMeshComponent* Body = Done->FindComponentByClass<UStaticMeshComponent>())
-		{
-			// the figure lies along its own X axis, 75 cm wide
-			Body->SetRelativeRotation(Body->GetRelativeRotation().Quaternion() * FQuat(FVector::ForwardVector, FMath::DegreesToRadians(75.f)));
-			Body->AddWorldOffset(FVector(0, 0, 26));
-		}
+		TurnOver(Done);
 		ReportEvent(TEXT("RecoveryPosition"), Done);
 	}
 	ReportEvent(TEXT("InjuredPersonAssisted"), Done);
@@ -182,7 +178,185 @@ void ACrisisEarthquakeController::Collect(AActor* Source){if(!Source)return;Sour
 // Hand torch: follows the right aim controller (falls back to the HMD camera).
 void ACrisisEarthquakeController::GiveTorch(){APawn*P=UGameplayStatics::GetPlayerPawn(this,0);if(!P||Torch)return;USceneComponent*At=nullptr;TArray<USceneComponent*>Cs;P->GetComponents(Cs);for(USceneComponent*C:Cs)if(C->GetName().Contains(TEXT("RightAim"))){At=C;break;}if(!At)for(USceneComponent*C:Cs)if(C->GetName().Contains(TEXT("MotionControllerRight"))){At=C;break;}if(!At)At=P->FindComponentByClass<UCameraComponent>();if(!At)At=P->GetRootComponent();Torch=NewObject<USpotLightComponent>(P,TEXT("QuakeTorch"));Torch->SetMobility(EComponentMobility::Movable);Torch->SetupAttachment(At);Torch->SetRelativeLocation(FVector(14,0,0));Torch->SetIntensityUnits(ELightUnits::Lumens);Torch->SetIntensity(1100);Torch->SetAttenuationRadius(1600);Torch->SetInnerConeAngle(9);Torch->SetOuterConeAngle(24);Torch->SetLightColor(FLinearColor(1,.95,.86));Torch->SetCastShadows(true);Torch->RegisterComponent();if(TorchMesh){UStaticMeshComponent*M=NewObject<UStaticMeshComponent>(P,TEXT("QuakeTorchMesh"));M->SetMobility(EComponentMobility::Movable);M->SetStaticMesh(TorchMesh);M->SetCollisionEnabled(ECollisionEnabled::NoCollision);M->SetupAttachment(At);M->SetRelativeLocation(FVector(-6,0,-2));M->RegisterComponent();}}
 // Mains failure: flicker happens in Tick; afterwards emergency circuits only.
-void ACrisisEarthquakeController::FailPower(){if(bPowerFailed)return;bPowerFailed=true;bFlickering=false;for(ULightComponent*L:MainLights)if(L)L->SetVisibility(false);for(ULightComponent*L:EmergencyLights)if(L)L->SetVisibility(true);if(PowerOffMaterial)for(TActorIterator<AActor>It(GetWorld());It;++It)if(It->ActorHasTag(TEXT("MainPowerEmissive"))){TArray<UMeshComponent*>Ms;It->GetComponents(Ms);for(UMeshComponent*M:Ms)for(int32 i=0;i<M->GetNumMaterials();++i)M->SetMaterial(i,PowerOffMaterial);}ReportEvent(TEXT("PowerFailure"),this);}
+void ACrisisEarthquakeController::FailPower(){if(bPowerFailed)return;CutPower();ReportEvent(TEXT("PowerFailure"),this);}
+void ACrisisEarthquakeController::CutPower(){bPowerFailed=true;bFlickering=false;for(ULightComponent*L:MainLights)if(L)L->SetVisibility(false);for(ULightComponent*L:EmergencyLights)if(L)L->SetVisibility(true);if(PowerOffMaterial)for(TActorIterator<AActor>It(GetWorld());It;++It)if(It->ActorHasTag(TEXT("MainPowerEmissive"))){TArray<UMeshComponent*>Ms;It->GetComponents(Ms);for(UMeshComponent*M:Ms)for(int32 i=0;i<M->GetNumMaterials();++i)M->SetMaterial(i,PowerOffMaterial);}}
+void ACrisisEarthquakeController::TurnOver(AActor* Person)
+{
+	if (UStaticMeshComponent* Body = Person->FindComponentByClass<UStaticMeshComponent>())
+	{
+		// the figure lies along its own X axis, 75 cm wide
+		Body->SetRelativeRotation(Body->GetRelativeRotation().Quaternion() * FQuat(FVector::ForwardVector, FMath::DegreesToRadians(75.f)));
+		Body->AddWorldOffset(FVector(0, 0, 26));
+	}
+}
+// The B button (or T on the keyboard) switches the collected torch.
+void ACrisisEarthquakeController::UpdateTorch()
+{
+	const APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0);
+	if (!Torch || !PC)
+	{
+		return;
+	}
+	if (!bTorchHint && Danger && PhaseElapsed > 1.f)
+	{
+		bTorchHint = true;
+		Danger->ShowNotice(TEXT("B SWITCHES THE TORCH ON AND OFF"), 4.f);
+	}
+	static const FKey Keys[] = {FKey(TEXT("OculusTouch_Right_B_Click")), FKey(TEXT("ValveIndex_Right_B_Click")), FKey(TEXT("PICO_Right_B_Click")), EKeys::T};
+	bool bDown = false;
+	for (const FKey& K : Keys)
+	{
+		bDown |= K.IsValid() && PC->IsInputKeyDown(K);
+	}
+	if (bDown && !bTorchKey)
+	{
+		Torch->SetVisibility(!Torch->IsVisible());
+	}
+	bTorchKey = bDown;
+	// a wall right in front must not turn into a white spot
+	FHitResult Hit;
+	const FVector From = Torch->GetComponentLocation();
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, From, From + Torch->GetForwardVector() * 700.f, ECC_Visibility, FCollisionQueryParams(FName(TEXT("Torch")), false, PC->GetPawn()));
+	const float Reach = FMath::Square((bHit ? Hit.Distance : 700.f) / 450.f);
+	if (TorchFull <= 0.f)
+	{
+		TorchFull = Torch->Intensity;
+	}
+	Torch->SetIntensity(FMath::FInterpTo(Torch->Intensity, TorchFull * FMath::Clamp(Reach, 0.03f, 1.f), GetWorld()->GetDeltaSeconds(), 10.f));
+}
+void ACrisisEarthquakeController::Remember(FCrisisMoment& Out) const
+{
+	Out.Spawn = ChosenSpawn;
+	Out.Stage = Stage;
+	Out.Phase = uint8(Phase);
+	Out.Elapsed = Elapsed;
+	Out.PhaseElapsed = PhaseElapsed;
+	Out.Aftershocks = ExtraAftershocks;
+	Out.bPowerFailed = bPowerFailed;
+	Out.bPowerIsolated = bPowerIsolated;
+	Out.bGasShut = bGasShutOff;
+	Out.bTorch = bFlashlight;
+	Out.bKit = bFirstAidKit;
+	Out.AidStage = AidStage;
+	Out.AidProgress = AidProgress;
+	Out.AidTarget = AidTarget ? AidTarget->GetFName() : NAME_None;
+	for (const AActor* A : AidDone)
+	{
+		if (A)
+		{
+			Out.Aided.Add(A->GetFName());
+		}
+	}
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		if (const ACrisisQuakeElement* E = Cast<ACrisisQuakeElement>(*It))
+		{
+			E->Remember(Out.Elements.Add(E->GetFName()));
+		}
+		else if (It->IsHidden() && It->GetClass()->GetName().StartsWith(TEXT("BP_Quake")))
+		{
+			Out.Taken.Add(It->GetFName());
+		}
+	}
+}
+void ACrisisEarthquakeController::Recall(const FCrisisMoment& In)
+{
+	Stage = In.Stage;
+	Phase = ECrisisQuakePhase(In.Phase);
+	Elapsed = In.Elapsed;
+	PhaseElapsed = In.PhaseElapsed;
+	ExtraAftershocks = In.Aftershocks;
+	bHadMainShock = Phase != ECrisisQuakePhase::Calm && Phase != ECrisisQuakePhase::InitialTremor;
+	bPowerIsolated = In.bPowerIsolated;
+	bGasShutOff = In.bGasShut;
+	bFirstAidKit = In.bKit;
+	AidStage = In.AidStage;
+	AidProgress = In.AidProgress;
+	if (In.bPowerFailed && !bPowerFailed)
+	{
+		CutPower();
+	}
+	if (In.bTorch && !bFlashlight)
+	{
+		bFlashlight = true;
+		GiveTorch();
+	}
+	for (TActorIterator<ACrisisQuakeElement> It(GetWorld()); It; ++It)
+	{
+		if (const FCrisisMomentElement* E = In.Elements.Find(It->GetFName()))
+		{
+			It->Recall(*E);
+		}
+	}
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		const FName Name = It->GetFName();
+		if (In.Taken.Contains(Name))
+		{
+			Collect(*It);
+		}
+		if (In.Aided.Contains(Name))
+		{
+			AidDone.Add(*It);
+			if (It->ActorHasTag(TEXT("Unconscious")))
+			{
+				TurnOver(*It);
+			}
+		}
+		if (Name == In.AidTarget && !In.AidTarget.IsNone())
+		{
+			AidTarget = *It;
+		}
+	}
+	if (IsShaking() && RumbleSound)
+	{
+		Rumble->Play();
+		Rumble->SetVolumeMultiplier(GetIntensity() * .5f);
+	}
+}
+void ACrisisQuakeElement::Remember(FCrisisMomentElement& Out) const
+{
+	Out.bTriggered = bTriggered;
+	Out.bHanging = bHanging;
+	Out.bWarned = bWarned;
+	Out.bImpact = bImpactLogged;
+	Out.bAvoided = bAvoided;
+	Out.bSuppressed = bSuppressed;
+	Out.Visual = Visual->GetComponentTransform();
+}
+/** Everything that had come down lies there again, without falling once more. */
+void ACrisisQuakeElement::Recall(const FCrisisMomentElement& In)
+{
+	bWarned = In.bWarned;
+	bImpactLogged = In.bImpact;
+	bAvoided = In.bAvoided;
+	bSuppressed = In.bSuppressed;
+	if (In.bHanging && !bHanging && !In.bTriggered)
+	{
+		Hang();
+	}
+	if (!In.bTriggered || bTriggered)
+	{
+		return;
+	}
+	bTriggered = bHanging = true;
+	FallClock = 100.f;
+	Reveal(true);
+	if (RelatedDoor)
+	{
+		LockDoor(RelatedDoor);
+	}
+	if (ULightComponent* L = RelatedLight ? RelatedLight->FindComponentByClass<ULightComponent>() : nullptr)
+	{
+		L->SetVisibility(bEmergencyLight);
+	}
+	Visual->SetVisibility(true);
+	if (Kind == ECrisisQuakeElementKind::PhysicsDrop)
+	{
+		Visual->SetWorldTransform(In.Visual, false, nullptr, ETeleportType::TeleportPhysics);
+		Visual->SetSimulatePhysics(true);
+	}
+}
 void ACrisisEarthquakeController::ApplyPhase(){PhaseElapsed=0;CoverSeconds=0;if(Phase==ECrisisQuakePhase::StrongShaking){bHadMainShock=true;for(TActorIterator<AActor>It(GetWorld());It;++It)if(It->GetClass()->GetName()==TEXT("BP_QuakeErrandItem_C"))Collect(*It);}const TCHAR* Name=Phase==ECrisisQuakePhase::Calm?TEXT("EarthquakeCalm"):Phase==ECrisisQuakePhase::InitialTremor?TEXT("InitialTremorStarted"):Phase==ECrisisQuakePhase::StrongShaking?TEXT("StrongShakingStarted"):Phase==ECrisisQuakePhase::Aftershock?TEXT("AftershockStarted"):TEXT("ShakingStopped");ReportEvent(Name,this);if(IsShaking()){if(RumbleSound){Rumble->Play();Rumble->SetVolumeMultiplier(GetIntensity()*.5f);}}else Rumble->Stop();OnPhaseChanged.Broadcast(Phase);}
 void ACrisisEarthquakeController::AdvancePhase(){if(!Presets.IsValidIndex(ActivePresetIndex))return;const auto& P=Presets[ActivePresetIndex];if(Stage+1<P.Phases.Num()){++Stage;Phase=P.Phases[Stage];ApplyPhase();}}
 bool ACrisisEarthquakeController::StartExtraAftershock(){if(Phase!=ECrisisQuakePhase::PostEarthquake||ExtraAftershocks>=2||!Presets.IsValidIndex(ActivePresetIndex))return false;const int32 I=Presets[ActivePresetIndex].Phases.Find(ECrisisQuakePhase::Aftershock);if(I==INDEX_NONE)return false;++ExtraAftershocks;Stage=I;Phase=ECrisisQuakePhase::Aftershock;ApplyPhase();return true;}
@@ -196,6 +370,7 @@ void ACrisisEarthquakeController::Tick(float Dt){Super::Tick(Dt);if(!Manager){fo
  const bool Covered=IsCovered();UpdateExposure(IsShaking()&&!Covered);if(IsShaking()&&Covered){CoverSeconds+=Dt;if(CoverSeconds>=.8f&&CoverSeconds-Dt<.8f)ReportEvent(TEXT("ProtectiveCoverTaken"),CoverActor?CoverActor:this);if(Phase==ECrisisQuakePhase::StrongShaking&&CoverSeconds>=6&&CoverSeconds-Dt<6)ReportEvent(TEXT("ProtectedDuringMainShock"),CoverActor?CoverActor:this);}else CoverSeconds=0;
  if(bHapticsEnabled&&(IsShaking()||Phase==ECrisisQuakePhase::PostEarthquake&&PhaseElapsed<.3f)){if(auto*PC=UGameplayStatics::GetPlayerController(this,0)){const float A=GetIntensity()*(.10f+.04f*FMath::Sin(Elapsed*5));PC->SetHapticsByValue(.3f,A,EControllerHand::Left);PC->SetHapticsByValue(.3f,A,EControllerHand::Right);}}
  UpdateAid(Dt);
+ UpdateTorch();
  // the sign above an injured person turns to the player and makes room for the first-aid steps
  for(TActorIterator<AActor>It(GetWorld(),AActor::StaticClass());!bLabelsSearched&&It;++It)if(It->GetClass()->GetName().Contains(TEXT("InjuredPerson")))if(auto*L=It->FindComponentByClass<UTextRenderComponent>()){InjuredLabels.Add(L);if(Danger&&Danger->NoticeMaterial){L->SetTextMaterial(Danger->NoticeMaterial);L->SetTextRenderColor(FColor(255,190,90));}}
  bLabelsSearched=true;

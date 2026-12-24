@@ -69,6 +69,10 @@ public:
  UFUNCTION(BlueprintPure,Category="Earthquake") TArray<FName> GetSafeExits() const;
  UFUNCTION(BlueprintPure,Category="Earthquake") bool IsCovered() const;
  FVector PlayerPoint() const;
+ /** The first phase has been announced. */
+ bool HasBegun() const { return bStarted; }
+ void Remember(struct FCrisisMoment& Out) const;
+ void Recall(const struct FCrisisMoment& In);
  float GetIntensity() const;
 private:
  UPROPERTY(Transient) TObjectPtr<AActor> AidTarget;
@@ -78,7 +82,7 @@ private:
  FVector AidHand[2]={FVector::ZeroVector,FVector::ZeroVector};
  TArray<TWeakObjectPtr<UTextRenderComponent>> InjuredLabels;
  bool bLabelsSearched=false;
- void UpdateAid(float Dt); bool HandNear(const FVector& Point,float Radius) const;
+ void CutPower(); void TurnOver(AActor* Person); void UpdateTorch(); bool bTorchKey=false,bTorchHint=false; float TorchFull=0.f; void UpdateAid(float Dt); bool HandNear(const FVector& Point,float Radius) const;
  UPROPERTY(Transient) TObjectPtr<AActor> Manager;
  UPROPERTY(Transient) TObjectPtr<AActor> CoverActor;
  UPROPERTY() TObjectPtr<UAudioComponent> Rumble;
@@ -145,6 +149,8 @@ public:
  UFUNCTION(BlueprintPure,Category="Quake") bool ContainsPlayer() const;
  UFUNCTION(BlueprintCallable,Category="Quake") void TriggerNow();
  UFUNCTION(BlueprintPure,Category="Quake") bool IsRiskActive() const;
+ void Remember(struct FCrisisMomentElement& Out) const;
+ void Recall(const struct FCrisisMomentElement& In);
 private:
  UPROPERTY(Transient) TObjectPtr<ACrisisEarthquakeController> Controller;
  void Hang(); float FallClock=0,Exposure=0; bool bHanging=false,bWarned=false,bImpactLogged=false,bAvoided=false,bCompleted=false,bExitTried=false,bSuppressed=false,bIsolatedApplied=false;

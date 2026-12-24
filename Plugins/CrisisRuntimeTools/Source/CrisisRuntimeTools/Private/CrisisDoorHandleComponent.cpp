@@ -272,6 +272,15 @@ void UCrisisDoorHandleComponent::BlowOpen(float Speed)
 	StopRestitution = 0.05f;     // slams into the wall and stays there instead of swinging back
 }
 
+void UCrisisDoorHandleComponent::PlaceAt(float Angle)
+{
+	DoorAngle = Angle;
+	Omega = 0.f;
+	bPinned = FMath::Abs(Angle) < 0.5f;
+	bOpenReported = !bPinned;
+	ApplyAngle();
+}
+
 bool UCrisisDoorHandleComponent::MoveByOther(bool bOpen)
 {
 	if (bLocked || HeldHand >= 0)

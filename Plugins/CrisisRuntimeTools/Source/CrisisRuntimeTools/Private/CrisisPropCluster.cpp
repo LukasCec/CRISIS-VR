@@ -36,7 +36,9 @@ void ACrisisPropCluster::Rebuild()
 		UHierarchicalInstancedStaticMeshComponent* C = NewObject<UHierarchicalInstancedStaticMeshComponent>(this, NAME_None, RF_Transient);
 		C->SetMobility(EComponentMobility::Static);
 		C->SetStaticMesh(B.Mesh);
-		C->SetCastShadow(B.bCastShadow);
+		// everything larger than a cup throws a shadow; glass does not
+		const UMaterialInterface* First = B.Mesh->GetMaterial(0);
+		C->SetCastShadow(B.bCastShadow || (B.Mesh->GetBounds().SphereRadius > 13.f && !(First && First->GetBlendMode() != BLEND_Opaque && First->GetBlendMode() != BLEND_Masked)));
 		C->SetCollisionProfileName(B.bCollision ? TEXT("BlockAll") : TEXT("NoCollision"));
 		C->SetCanEverAffectNavigation(B.bCollision);
 		if (B.CullDistance > 0.f)

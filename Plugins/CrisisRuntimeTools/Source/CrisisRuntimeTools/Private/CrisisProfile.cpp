@@ -5,9 +5,14 @@
 #include "Blueprint/WidgetTree.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/Button.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
 #include "CrisisDanger.h"
 #include "CrisisDoorHandleComponent.h"
 #include "CrisisEarthquake.h"
@@ -20,6 +25,10 @@
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/Crc.h"
 #include "Misc/FileHelper.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
@@ -88,6 +97,83 @@ namespace
 		return float(FMath::Clamp((None - Value) / (None - Full), 0.0, 1.0));
 	}
 
+	void PutNumber(UGameInstance* GI, const TCHAR* Name, int64 Value)
+	{
+		FProperty* F = FindFProperty<FProperty>(GI->GetClass(), Name);
+		if (const FEnumProperty* E = CastField<FEnumProperty>(F))
+		{
+			E->GetUnderlyingProperty()->SetIntPropertyValue(E->ContainerPtrToValuePtr<void>(GI), Value);
+		}
+		else if (const FNumericProperty* N = CastField<FNumericProperty>(F))
+		{
+			N->SetIntPropertyValue(N->ContainerPtrToValuePtr<void>(GI), Value);
+		}
+		else if (const FBoolProperty* B = CastField<FBoolProperty>(F))
+		{
+			B->SetPropertyValue_InContainer(GI, Value != 0);
+		}
+	}
+
+	FString Clock(float Seconds)
+	{
+		return FString::Printf(TEXT("%d:%02d"), int32(Seconds) / 60, int32(Seconds) % 60);
+	}
+
+	/** Hazard contacts count as unsafe, everything else that costs points as a wrong decision. */
+	bool IsHazardSlip(const FName& Id)
+	{
+		const FString N = Id.ToString();
+		return N.Contains(TEXT("Unsafe")) || N.Contains(TEXT("Hazard")) || N.Contains(TEXT("Exposure"));
+	}
+
+	AActor* FindReplay(UWorld* World)
+	{
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->GetClass()->GetName() == TEXT("BP_RouteReplay_C"))
+			{
+				return *It;
+			}
+		}
+		return nullptr;
+	}
+
+	/** What the player did wrong, short enough for a button. */
+	const TCHAR* SlipName(const FName& Id)
+	{
+		const FString N = Id.ToString();
+		if (N.Contains(TEXT("Explosion")))
+		{
+			return TEXT("EXPLOSION");
+		}
+		if (N.Contains(TEXT("SwitchUsed")) || N.Contains(TEXT("Doorbell")) || N.Contains(TEXT("Ignition")))
+		{
+			return TEXT("SPARK");
+		}
+		if (N.Contains(TEXT("FallingObject")))
+		{
+			return TEXT("FALLING THINGS");
+		}
+		if (N.Contains(TEXT("Window")))
+		{
+			return TEXT("WINDOW");
+		}
+		if (N.Contains(TEXT("Electrical")))
+		{
+			return TEXT("ELECTRICITY");
+		}
+		if (N.Contains(TEXT("DamagedRoute")))
+		{
+			return TEXT("DAMAGED WAY");
+		}
+		if (N.Contains(TEXT("Gas")) && !N.Contains(TEXT("Call")))
+		{
+			return TEXT("GAS");
+		}
+		return N.Contains(TEXT("Smoke")) || N.Contains(TEXT("Exposure")) ? TEXT("SMOKE") : N.Contains(TEXT("FireHazard")) ? TEXT("FIRE") : N.Contains(TEXT("Elevator")) || N.Contains(TEXT("Lift")) ? TEXT("LIFT")
+			: N.Contains(TEXT("Exit")) ? TEXT("WRONG EXIT") : N.Contains(TEXT("Call")) ? TEXT("EMERGENCY CALL") : N.Contains(TEXT("Person")) || N.Contains(TEXT("RollCall")) ? TEXT("PEOPLE") : N.Contains(TEXT("Collapsed")) ? TEXT("COLLAPSE") : TEXT("MISTAKE");
+	}
+
 	const TCHAR* SkillName(int32 i)
 	{
 		static const TCHAR* N[] = {TEXT("REACTING SOONER"), TEXT("FINDING THE WAY"), TEXT("AVOIDING DANGER"), TEXT("THE RIGHT PROCEDURE"), TEXT("HELPING OTHERS")};
@@ -152,6 +238,10 @@ void UCrisisProfile::ResetProfile()
 
 int32 UCrisisProfile::GetLevel(int32 Scenario) const
 {
+	if (bDaily)
+	{
+		return 3 + int32(DailySeed(TEXT("level")) % 3);
+	}
 	return Save && Save->Levels.IsValidIndex(Scenario) ? FMath::Clamp(Save->Levels[Scenario], 1, 5) : StartLevel;
 }
 
@@ -187,13 +277,21 @@ void UCrisisProfile::NewParticipant(const UObject* WorldContextObject)
 {
 	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
 	UCrisisProfile* P = World && World->GetGameInstance() ? World->GetGameInstance()->GetSubsystem<UCrisisProfile>() : nullptr;
-	if (!P || !P->Save || P->Save->Runs.IsEmpty())
+	if (!P || !P->Save)
 	{
-		return;      // an untouched profile already is a new participant
+		return;
+	}
+	if (P->Save->Runs.IsEmpty())
+	{
+		// an untouched profile already is a new participant: only decide whether it belongs to the experiment
+		P->Save->bExperiment = !P->Save->bExperiment;
+		UGameplayStatics::SaveGameToSlot(P->Save, ProfileSlot, 0);
+		return;
 	}
 	const int32 Old = P->Save->Participant, OldGroup = P->Save->Group;
 	UGameplayStatics::SaveGameToSlot(P->Save, FString::Printf(TEXT("%s_P%03d"), ProfileSlot, Old), 0);
 	P->ResetProfile();
+	P->Save->bExperiment = true;
 	P->Save->Participant = Old + 1;
 	P->Save->Group = Old % 2 == 1 && OldGroup ? 3 - OldGroup : FMath::RandRange(1, 2);      // the second of every pair gets the other group
 	UGameplayStatics::SaveGameToSlot(P->Save, ProfileSlot, 0);
@@ -209,28 +307,118 @@ void UCrisisProfile::StartFinalTest(const UObject* WorldContextObject)
 		return;
 	}
 	P->bFinalTest = true;
-	auto Put = [GI](const TCHAR* Name, int64 Value)
-	{
-		FProperty* F = FindFProperty<FProperty>(GI->GetClass(), Name);
-		if (const FEnumProperty* E = CastField<FEnumProperty>(F))
-		{
-			E->GetUnderlyingProperty()->SetIntPropertyValue(E->ContainerPtrToValuePtr<void>(GI), Value);
-		}
-		else if (const FNumericProperty* N = CastField<FNumericProperty>(F))
-		{
-			N->SetIntPropertyValue(N->ContainerPtrToValuePtr<void>(GI), Value);
-		}
-		else if (const FBoolProperty* B = CastField<FBoolProperty>(F))
-		{
-			B->SetPropertyValue_InContainer(GI, Value != 0);
-		}
-	};
+	P->bDaily = false;
+	auto Put = [GI](const TCHAR* Name, int64 Value) { PutNumber(GI, Name, Value); };
 	Put(TEXT("SelectedScenario"), GasId);
 	Put(TEXT("SelectedMode"), 1);
 	Put(TEXT("bScenarioSelectionValid"), 1);
 	Put(TEXT("bModeSelectionValid"), 1);
 	Put(TEXT("bRetryPresetValid"), 0);
 	UGameplayStatics::OpenLevel(World, TEXT("/Game/Scenarios/Gas/Levels/L_GasScenario"));
+}
+
+FString UCrisisProfile::Today() const
+{
+	return DailyDate.IsEmpty() ? FDateTime::Now().ToString(TEXT("%Y-%m-%d")) : DailyDate;
+}
+
+uint32 UCrisisProfile::DailySeed(const FString& What) const
+{
+	return FCrc::StrCrc32(*(Today() + TEXT("/") + What));
+}
+
+void UCrisisProfile::StartDaily(const UObject* WorldContextObject)
+{
+	const UWorld* World = WorldContextObject ? WorldContextObject->GetWorld() : nullptr;
+	UGameInstance* GI = World ? World->GetGameInstance() : nullptr;
+	UCrisisProfile* P = GI ? GI->GetSubsystem<UCrisisProfile>() : nullptr;
+	if (!P || P->IsExperiment())
+	{
+		return;      // a participant plays only what the protocol says
+	}
+	P->bDaily = true;
+	const int32 Scenario = 1 + int32(P->DailySeed(TEXT("scenario")) % 3);
+	PutNumber(GI, TEXT("SelectedScenario"), Scenario);
+	PutNumber(GI, TEXT("SelectedMode"), 2);
+	PutNumber(GI, TEXT("bScenarioSelectionValid"), 1);
+	PutNumber(GI, TEXT("bModeSelectionValid"), 1);
+	PutNumber(GI, TEXT("bRetryPresetValid"), 0);
+	static const TCHAR* Maps[] = {TEXT("Fire/Levels/L_FireScenario"), TEXT("Gas/Levels/L_GasScenario"), TEXT("Earthquake/Levels/L_EarthquakeScenario")};
+	UGameplayStatics::OpenLevel(World, FName(*(FString(TEXT("/Game/Scenarios/")) + Maps[Scenario - 1])));
+}
+
+void UCrisisProfile::ApplyGroupMode(UGameInstance* GI)
+{
+	const UCrisisProfile* P = GI ? GI->GetSubsystem<UCrisisProfile>() : nullptr;
+	if (P && P->IsExperiment() && !P->bFinalTest)
+	{
+		PutNumber(GI, TEXT("SelectedMode"), P->Save->Group == 1 ? 2 : 1);
+	}
+}
+
+/**
+ * People and tools with the tags "Spot:x:y:z:yaw" have several places. The adaptive mode picks one of them, never the same twice in a row,
+ * so knowing the last session does not help. Every spot was checked to be reachable. The static mode always keeps the original places.
+ */
+void UCrisisProfile::PlaceSpots(UWorld* World)
+{
+	Spots.Reset();
+	if (!IsAdaptive() || !Save)
+	{
+		return;
+	}
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		TArray<FTransform> Places;
+		for (const FName& Tag : It->Tags)
+		{
+			TArray<FString> Part;
+			if (Tag.ToString().StartsWith(TEXT("Spot:")) && Tag.ToString().ParseIntoArray(Part, TEXT(":")) == 5)
+			{
+				Places.Emplace(FRotator(0, FCString::Atof(*Part[4]), 0), FVector(FCString::Atof(*Part[1]), FCString::Atof(*Part[2]), FCString::Atof(*Part[3])));
+			}
+		}
+		if (!Places.Num())
+		{
+			continue;
+		}
+		const FName Key(*FString::Printf(TEXT("%s.%s"), *World->GetName().Right(20), *It->GetName()));
+		const int32* Kept = bSecondTry ? FirstSpots.Find(Key) : nullptr;
+		const int32* Last = Save->LastSpots.Find(Key);
+		int32 Pick = Kept ? *Kept : FMath::RandRange(0, Places.Num());      // 0 = where the level has it
+		if (!Kept && Last && *Last == Pick)
+		{
+			Pick = (Pick + FMath::RandRange(1, Places.Num())) % (Places.Num() + 1);
+		}
+		if (bDaily)
+		{
+			Pick = int32(DailySeed(It->GetName()) % uint32(Places.Num() + 1));
+		}
+		Spots.Add(Key, Pick);
+		if (Places.IsValidIndex(Pick - 1))
+		{
+			It->SetActorLocationAndRotation(Places[Pick - 1].GetLocation(), Places[Pick - 1].GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+	}
+	if (!bSecondTry && !bDaily && Spots.Num())
+	{
+		Save->LastSpots.Append(Spots);
+		UGameplayStatics::SaveGameToSlot(Save, ProfileSlot, 0);
+	}
+}
+
+bool UCrisisProfile::TryAgainFrom(int32 Index)
+{
+	UGameInstance* GI = GetGameInstance();
+	UFunction* F = GI ? GI->FindFunction(TEXT("RetryScenario")) : nullptr;
+	if (!bOfferMoments || !Moments.IsValidIndex(Index) || !F)
+	{
+		return false;
+	}
+	NextTry = Index;
+	FStructOnScope Args(F);
+	GI->ProcessEvent(F, Args.GetStructMemory());
+	return true;
 }
 
 bool UCrisisProfile::IsAdaptive() const
@@ -328,15 +516,27 @@ void UCrisisProfile::ChooseCards(UWorld* World, ACrisisDangerSystem* Danger)
 	{
 		Weakest = Save->Skills[i] < Save->Skills[Weakest] ? i : Weakest;
 	}
+	const FCrisisProfileRun* Before = Save->Runs.FindByPredicate([Scenario](const FCrisisProfileRun& R) { return R.Scenario == Scenario; });
+	for (const FCrisisProfileRun& R : Save->Runs)
+	{
+		Before = R.Scenario == Scenario && R.bAdaptive ? &R : Before;
+	}
 	for (FCard& C : Deck)
 	{
-		C.Order = (C.Skill == Weakest ? -10.f : Save->Skills[C.Skill]) + FMath::FRand() * 0.15f;
+		C.Order = (C.Skill == Weakest ? -10.f : Save->Skills[C.Skill]) + FMath::FRand() * 0.15f + (Before && Before->Cards.Contains(C.Id) ? 0.2f : 0.f);      // rather something new
+	}
+	if (bDaily)
+	{
+		for (FCard& C : Deck)
+		{
+			C.Order = float(DailySeed(C.Id.ToString()) % 100000u);
+		}
 	}
 	Deck.Sort([](const FCard& A, const FCard& B) { return A.Order < B.Order; });
 	const int32 Limit = Level + 2;
 	for (const FCard& C : Deck)
 	{
-		if (C.Level <= Level && Cards.Num() < Limit && (C.Id != Bin || bBinBurns))
+		if (bSecondTry ? FirstCards.Contains(C.Id) : C.Level <= Level && Cards.Num() < Limit && (C.Id != Bin || bBinBurns))
 		{
 			Cards.Add(C.Id);
 			continue;
@@ -678,7 +878,7 @@ void UCrisisProfile::UpdateHints(UWorld* World, ACrisisDangerSystem* Danger, flo
 			Count = FScriptArrayHelper(A, A->ContainerPtrToValuePtr<void>(Log)).Num();
 		}
 	}
-	const bool bBusy = !Manager || FieldNumber(Manager->GetClass(), Manager, TEXT("bScenarioRunning")) < 0.5 || Danger->bCollapsed || Danger->RollStep >= 0
+	const bool bBusy = !Manager || Danger->bCalm || FieldNumber(Manager->GetClass(), Manager, TEXT("bScenarioRunning")) < 0.5 || Danger->bCollapsed || Danger->RollStep >= 0
 		|| (Danger->CallStep >= 0 && Danger->CallStep < 3) || (Danger->CallStep >= 3 && Danger->IsSheltered()) || World->GetTimeSeconds() < 15.f
 		|| (Quake && Quake->Phase != ECrisisQuakePhase::PostEarthquake);
 	TArray<FVector> Way;
@@ -715,22 +915,7 @@ void UCrisisProfile::UpdateHints(UWorld* World, ACrisisDangerSystem* Danger, flo
 	{
 		HintStage = 1;
 		Stuck = 0.f;
-		++Hints;
-		if (HintLight.IsValid())
-		{
-			HintLight->DestroyComponent();
-		}
-		UPointLightComponent* L = NewObject<UPointLightComponent>(Danger);
-		L->SetIntensityUnits(ELightUnits::Candelas);
-		L->SetMobility(EComponentMobility::Movable);
-		L->SetCastShadows(false);
-		L->SetLightColor(FLinearColor(0.1f, 1.f, 0.35f));
-		L->SetAttenuationRadius(420.f);
-		L->SetIntensity(0.f);
-		L->RegisterComponent();
-		L->SetWorldLocation(Ahead + FVector(0, 0, 150));
-		HintLight = L;
-		HintLightLeft = 14.f;
+		ShowHintLight(World, Danger, Way);
 	}
 	else if (HintStage == 1 && Stuck >= SecondHintSeconds)
 	{
@@ -751,6 +936,56 @@ void UCrisisProfile::UpdateHints(UWorld* World, ACrisisDangerSystem* Danger, flo
 		HintStage = 0;      // start again with the light
 		WayLeft = Left;
 	}
+}
+
+bool UCrisisProfile::ShowHintLight(UWorld* World, ACrisisDangerSystem* Danger, const TArray<FVector>& Way)
+{
+	if (Way.Num() < 2)
+	{
+		return false;
+	}
+	FVector Ahead = Way.Last();
+	double Walk = 0.0;
+	for (int32 i = 1; i < Way.Num(); ++i)
+	{
+		const double D = FVector::Dist(Way[i - 1], Way[i]);
+		if (Walk + D >= 450.0)
+		{
+			Ahead = FMath::Lerp(Way[i - 1], Way[i], (450.0 - Walk) / FMath::Max(1.0, D));
+			break;
+		}
+		Walk += D;
+	}
+	++Hints;
+	if (HintLight.IsValid())
+	{
+		HintLight->DestroyComponent();
+	}
+	UPointLightComponent* L = NewObject<UPointLightComponent>(Danger);
+	L->SetIntensityUnits(ELightUnits::Candelas);
+	L->SetMobility(EComponentMobility::Movable);
+	L->SetCastShadows(false);
+	L->SetLightColor(FLinearColor(0.1f, 1.f, 0.35f));
+	L->SetAttenuationRadius(420.f);
+	L->SetIntensity(0.f);
+	L->RegisterComponent();
+	L->SetWorldLocation(Ahead + FVector(0, 0, 150));
+	HintLight = L;
+	HintLightLeft = 14.f;
+	return true;
+}
+
+bool UCrisisProfile::HintNow()
+{
+	UWorld* World = RunWorld.Get();
+	if (!World)
+	{
+		return false;
+	}
+	TActorIterator<ACrisisDangerSystem> It(World);
+	TArray<FVector> Way;
+	float Length = 0.f;
+	return It && It->IsRunning() && BestWay(World, *It, Way, Length) && ShowHintLight(World, *It, Way);
 }
 
 /** The debrief, the history and the saved session all show the same final score. */
@@ -847,16 +1082,34 @@ void UCrisisProfile::OnActorsReady(const FActorsInitializedParams& Params)
 	}
 	if (World->GetName().Contains(TEXT("MainMenu")))
 	{
-		bFinalTest = false;
+		bFinalTest = bDaily = false;
+		NextTry = INDEX_NONE;
 	}
 	const bool bReview = World->GetName().Contains(TEXT("Debrief"));
+	MomentRow = nullptr;
 	if (!bReview)
+	{
+		bSecondTry = bRestorePending = Moments.IsValidIndex(NextTry);
+		if (!bSecondTry)
+		{
+			Moments.Reset();
+			bOfferMoments = false;
+		}
+		FirstAir = bSecondTry ? Air : TArray<FCrisisAirSample>();
+		Air.Reset();
+		Rooms.Reset();
+		InstructorActions = 0;
+		ApplyGroupMode(GetGameInstance());
+		PlaceSpots(World);
+	}
+	if (!bReview && !bSecondTry)
 	{
 		BestRoute.Reset();      // the review still needs it
 		BestRouteCm = WalkedCm = RouteClock = 0.f;
 		RouteTries = 0;
 	}
 	Overlay = nullptr;
+	GhostMark = nullptr;
 	RunWorld = World;
 	Routes.Reset();
 	Peak = 0.f;
@@ -873,6 +1126,23 @@ void UCrisisProfile::OnActorsReady(const FActorsInitializedParams& Params)
 			{
 				P->SetPropertyValue_InContainer(*It, PresetForLevel(FireId, GetLevel(FireId)));
 			}
+		}
+		else if (ACrisisEarthquakeController* Q = Cast<ACrisisEarthquakeController>(*It))
+		{
+			// the start was drawn at random: put it back, or let the date decide
+			if (bRestorePending && !Moments[NextTry].Spawn.IsNone())
+			{
+				Q->ChosenSpawn = Moments[NextTry].Spawn;
+			}
+			else if (bDaily && Q->Presets.IsValidIndex(Q->ActivePresetIndex) && Q->Presets[Q->ActivePresetIndex].SpawnCandidates.Num())
+			{
+				const TArray<FName>& Starts = Q->Presets[Q->ActivePresetIndex].SpawnCandidates;
+				Q->ChosenSpawn = Starts[DailySeed(TEXT("start")) % uint32(Starts.Num())];
+			}
+		}
+		else if (ACrisisDangerSystem* D = bRestorePending ? Cast<ACrisisDangerSystem>(*It) : nullptr)
+		{
+			D->SkipCalm();
 		}
 	}
 }
@@ -938,18 +1208,52 @@ bool UCrisisProfile::Tick(float Dt)
 				bCards = true;
 				ChooseCards(World, Danger);
 			}
+			if (bCards && bRestorePending && Danger->CanRestore())
+			{
+				bRestorePending = false;
+				Danger->Restore(Moments[NextTry]);
+				Danger->Air = FirstAir.FilterByPredicate([this](const FCrisisAirSample& S) { return S.Time <= Moments[NextTry].Time; });
+				Air.Reset();
+			}
+			if (!Rooms.Num() && World->GetTimeSeconds() > 1.f)
+			{
+				for (const FCrisisSpace& S : Danger->Spaces)
+				{
+					Rooms.Add({S.Min, S.Max});
+				}
+				DoorPlan = Danger->DoorPlan();
+			}
+			while (!bRestorePending && Air.Num() < Danger->Air.Num())
+			{
+				Air.Add(Danger->Air[Air.Num()]);
+			}
+			if (!bSecondTry && Danger->GetMoments().Num() != Moments.Num())
+			{
+				Moments = Danger->GetMoments();
+			}
 			UpdateHints(World, Danger, Dt);
 			if (!bRoutes && World->GetTimeSeconds() > 2.f)
 			{
 				MeasureRoutes(World);
 			}
-			FindBestRoute(World, Danger);
+			if (!bSecondTry)
+			{
+				FindBestRoute(World, Danger);      // the second try is measured against the whole way
+			}
 			if (!bAnnounced && World->GetTimeSeconds() > 2.5f)
 			{
 				bAnnounced = true;
 				const UGameInstance* GI = GetGameInstance();
 				const int32 Scenario = int32(FieldNumber(GI->GetClass(), GI, TEXT("SelectedScenario")));
-				if (bFinalTest)
+				if (bSecondTry)
+				{
+					Danger->ShowNotice(FString::Printf(TEXT("SECOND TRY\nFROM %s"), *Clock(Moments[NextTry].Time)), 4.f);
+				}
+				else if (bDaily)
+				{
+					Danger->ShowNotice(FString::Printf(TEXT("DAILY CHALLENGE\nLEVEL %d OF 5"), GetLevel(Scenario)), 5.f);
+				}
+				else if (bFinalTest)
 				{
 					Danger->ShowNotice(TEXT("FINAL TEST"), 5.f);
 				}
@@ -994,6 +1298,7 @@ void UCrisisProfile::ReadSession()
 	const bool bSuccess = int32(FieldNumber(T, S, TEXT("CompletionStatus"))) == 1;
 
 	TMap<FName, float> First;
+	TArray<TPair<float, FName>> Missteps;
 	if (const FArrayProperty* A = FieldOf<FArrayProperty>(T, TEXT("Events")))
 	{
 		const FStructProperty* E = CastField<FStructProperty>(A->Inner);
@@ -1002,11 +1307,37 @@ void UCrisisProfile::ReadSession()
 		for (int32 i = 0; EventId && i < H.Num(); ++i)
 		{
 			const FName N = EventId->GetPropertyValue_InContainer(H.GetRawPtr(i));
+			const float At = float(FieldNumber(E->Struct, H.GetRawPtr(i), TEXT("ElapsedScenarioTime")));
 			if (!First.Contains(N))
 			{
-				First.Add(N, float(FieldNumber(E->Struct, H.GetRawPtr(i), TEXT("ElapsedScenarioTime"))));
+				First.Add(N, At);
+			}
+			if (FieldNumber(E->Struct, H.GetRawPtr(i), TEXT("RequestedDelta")) < 0.0)
+			{
+				Missteps.Emplace(At, N);
 			}
 		}
+	}
+	const FCrisisMoment* Since = bSecondTry && Moments.IsValidIndex(NextTry) ? &Moments[NextTry] : nullptr;
+	int32 OldUnsafe = 0, OldWrong = 0;
+	if (Since)
+	{
+		// what was already decided before that moment still counts
+		for (const TPair<FName, float>& E : FirstEvents)
+		{
+			if (E.Value <= Since->Time)
+			{
+				First.Add(E.Key, E.Value);
+			}
+		}
+		for (const TPair<float, FName>& Slip : Slips)
+		{
+			if (Slip.Key <= Since->Time)
+			{
+				++(IsHazardSlip(Slip.Value) ? OldUnsafe : OldWrong);
+			}
+		}
+		Peak = FMath::Max(Peak, Since->Peak);
 	}
 	auto Any = [&First](std::initializer_list<const TCHAR*> Ids)
 	{
@@ -1053,13 +1384,13 @@ void UCrisisProfile::ReadSession()
 		Best = L && (Best <= 0.f || *L < Best) ? *L : Best;
 	}
 	Best = FMath::Max(Best, BestRouteCm);      // a detour around the danger is not a longer way than necessary
-	const double Walked = FieldNumber(T, S, TEXT("TotalDistance"));
+	const double Walked = FieldNumber(T, S, TEXT("TotalDistance")) + (Since ? Since->Walked : 0.f);
 	WalkedCm = float(Walked);
 	// helping people and errands make the way longer, so half of the ideal is still a full result
 	R[1] = !bSuccess ? 0.2f : Best <= 0.f || Walked <= 0.0 ? 0.5f : float(FMath::Clamp((Best / Walked - 0.15) / 0.35, 0.0, 1.0));
 
-	const int32 Critical = int32(FieldNumber(T, S, TEXT("CriticalCount"))), Unsafe = int32(FieldNumber(T, S, TEXT("UnsafeCount")));
-	const int32 Wrong = FMath::Max(0, int32(FieldNumber(T, S, TEXT("IncorrectCount"))) - Unsafe);
+	const int32 Critical = int32(FieldNumber(T, S, TEXT("CriticalCount"))), NewUnsafe = int32(FieldNumber(T, S, TEXT("UnsafeCount")));
+	const int32 Wrong = FMath::Max(0, int32(FieldNumber(T, S, TEXT("IncorrectCount"))) - NewUnsafe) + OldWrong, Unsafe = NewUnsafe + OldUnsafe;
 	R[2] = FMath::Clamp(1.f - Peak - 0.12f * Unsafe - 0.08f * Wrong - 0.2f * Critical, 0.f, 1.f);
 	// a wrong exit and every hint mean that the way was not clear to the player
 	R[1] = FMath::Max(0.f, R[1] - (Any({TEXT("UnsafeExitAttempted")}) ? 0.2f : 0.f) - FMath::Min(0.3f, 0.1f * Hints));
@@ -1088,6 +1419,67 @@ void UCrisisProfile::ReadSession()
 	const float Harm = Any({TEXT("PersonTookLift"), TEXT("PersonHurtOnEscalator"), TEXT("PersonWentBack"), TEXT("IgnitionNotPrevented")}) ? 0.2f : 0.f;
 	R[4] = FMath::Clamp(Informed + (bHelped || !bPeople ? 0.5f : 0.f) - Harm, 0.f, 1.f);
 
+	if (Since)
+	{
+		// practice: compared with the first try, but neither the skills nor the level move
+		const FIntVector4 P2 = ScoreParts(bSuccess, R);
+		const int32 Points = P2.X + P2.Y + P2.Z + P2.W;
+		Save->LastSessionId = Id;
+		UGameplayStatics::SaveGameToSlot(Save, ProfileSlot, 0);
+		WriteScore(Points);
+		PendingParts = P2;
+		bPendingGas = Scenario == GasId;
+		Ghost.Reset();
+		for (const FCrisisAirSample& A : FirstAir)
+		{
+			Ghost.Add(A.Head);
+		}
+		PendingScore = FString::Printf(TEXT("result %d way %d steps %d help %d"), P2.X, P2.Y, P2.Z, P2.W);
+		Pending = FString::Printf(TEXT("Second try from %s: score %d, the first time %d."), *Clock(Since->Time), Points, FirstScore);
+		const FString Row = FString::Printf(TEXT("{\"participant\":%d,\"group\":\"%s\",\"secondTry\":true,\"fromSeconds\":%.1f,\"mistake\":\"%s\",\"session\":\"%s\",\"scenario\":%d,\"score\":%d,\"firstScore\":%d,\"result\":%s}\n"),
+			Save->Participant, Save->Group == 1 ? TEXT("A") : TEXT("B"), Since->Time, *Since->Mistake.ToString(), *Id.ReplaceCharWithEscapedChar(), Scenario, Points, FirstScore, *RowText(R));
+		FFileHelper::SaveStringToFile(Row, *(UCrisisRuntimeToolsLibrary::GetExportDirectory() / TEXT("profile_history.jsonl")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
+		NextTry = INDEX_NONE;
+		return;
+	}
+	if (bDaily)
+	{
+		// the same task for everybody, so it says nothing about the level of this player
+		const FIntVector4 P3 = ScoreParts(bSuccess, R);
+		const int32 Points = P3.X + P3.Y + P3.Z + P3.W;
+		int32& Top = Save->DailyBest.FindOrAdd(Today(), 0);
+		Top = FMath::Max(Top, Points);
+		if (Save->DailyBest.Num() > 40)
+		{
+			Save->DailyBest.KeySort([](const FString& A, const FString& B) { return A < B; });
+			Save->DailyBest.Remove(Save->DailyBest.CreateIterator()->Key);
+		}
+		Save->LastSessionId = Id;
+		WriteScore(Points);
+		UGameplayStatics::SaveGameToSlot(Save, ProfileSlot, 0);
+		PendingParts = P3;
+		bPendingGas = Scenario == GasId;
+		Ghost.Reset();
+		bOfferMoments = false;
+		PendingScore = FString::Printf(TEXT("result %d way %d steps %d help %d"), P3.X, P3.Y, P3.Z, P3.W);
+		Pending = FString::Printf(TEXT("Daily challenge: score %d, your best today is %d."), Points, Save->DailyBest.FindRef(Today()));
+		const FString Row = FString::Printf(TEXT("{\"participant\":%d,\"daily\":\"%s\",\"session\":\"%s\",\"scenario\":%d,\"level\":%d,\"score\":%d,\"result\":%s}\n"),
+			Save->Participant, *Today(), *Id.ReplaceCharWithEscapedChar(), Scenario, GetLevel(Scenario), Points, *RowText(R));
+		FFileHelper::SaveStringToFile(Row, *(UCrisisRuntimeToolsLibrary::GetExportDirectory() / TEXT("profile_history.jsonl")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
+		return;
+	}
+	{
+		// the previous run in the same variant walks along in the review
+		const int32 Preset = int32(FieldNumber(T, S, TEXT("PresetIndex")));
+		const FCrisisGhost* Old = Save->Ghosts.Find(Scenario);
+		Ghost = Old && Old->Preset == Preset && Old->Points.Num() && Air.Num() && FVector3f::Dist(Old->Points[0], Air[0].Head) < 700.f ? Old->Points : TArray<FVector3f>();
+		FCrisisGhost& New = Save->Ghosts.Add(Scenario);
+		New.Preset = Preset;
+		for (const FCrisisAirSample& A : Air)
+		{
+			New.Points.Add(A.Head);
+		}
+	}
 	const FCrisisProfileRun Run = ApplyResult(Id, Scenario, int32(FieldNumber(T, S, TEXT("TrainingMode"))) == 2, !bSuccess || Critical > 0, R);
 	const FIntVector4 Part = ScoreParts(bSuccess, R);
 	const int32 Score = Part.X + Part.Y + Part.Z + Part.W;
@@ -1097,15 +1489,94 @@ void UCrisisProfile::ReadSession()
 		UGameplayStatics::SaveGameToSlot(Save, ProfileSlot, 0);
 	}
 	WriteScore(Score);
+	FirstEvents = First;
+	Slips = Missteps;
+	FirstCards = Cards;
+	FirstSpots = Spots;
+	FirstScore = Score;
+	bOfferMoments = !bFinalTest && !IsExperiment();      // the experiment compares whole sessions only
+	float Calm = 0.f;
+	if (UWorld* World = RunWorld.Get())
+	{
+		for (TActorIterator<ACrisisDangerSystem> It(World); It; ++It)
+		{
+			Calm = It->CalmSeconds;
+		}
+	}
 	PendingParts = Part;
 	bPendingGas = Scenario == GasId;
 	PendingScore = FString::Printf(TEXT("result %d way %d steps %d help %d"), Part.X, Part.Y, Part.Z, Part.W);
 	Pending = Run.bAdaptive ? Run.Reason : FString();
-	const FString Line = FString::Printf(TEXT("{\"participant\":%d,\"group\":\"%s\",\"run\":%d,\"finalTest\":%s,\"presetIndex\":%d,\"score\":%d,\"scoreParts\":[%d,%d,%d,%d],\"hints\":%d,\"cards\":\"%s\",\"session\":\"%s\",\"scenario\":%d,\"adaptive\":%s,\"critical\":%s,\"bestRouteCm\":%.0f,\"walkedCm\":%.0f,\"peakExposure\":%.3f,\"result\":%s,\"before\":%s,\"after\":%s,\"levelBefore\":%d,\"levelAfter\":%d,\"focus\":%d,\"reason\":\"%s\"}\n"),
-		Save->Participant, Save->Group == 1 ? TEXT("A") : TEXT("B"), Save->Runs.Num(), bFinalTest ? TEXT("true") : TEXT("false"), int32(FieldNumber(T, S, TEXT("PresetIndex"))), Score, Part.X, Part.Y, Part.Z, Part.W, Hints, *FString::JoinBy(Cards, TEXT(","), [](const FName& N) { return N.ToString(); }), *Id.ReplaceCharWithEscapedChar(), Scenario, Run.bAdaptive ? TEXT("true") : TEXT("false"), Run.bCritical ? TEXT("true") : TEXT("false"), Best, Walked, Peak,
+	const FString Line = FString::Printf(TEXT("{\"participant\":%d,\"group\":\"%s\",\"run\":%d,\"experiment\":%s,\"calmSeconds\":%.1f,\"finalTest\":%s,\"presetIndex\":%d,\"score\":%d,\"scoreParts\":[%d,%d,%d,%d],\"hints\":%d,\"instructor\":%d,\"cards\":\"%s\",\"session\":\"%s\",\"scenario\":%d,\"adaptive\":%s,\"critical\":%s,\"bestRouteCm\":%.0f,\"walkedCm\":%.0f,\"peakExposure\":%.3f,\"result\":%s,\"before\":%s,\"after\":%s,\"levelBefore\":%d,\"levelAfter\":%d,\"focus\":%d,\"reason\":\"%s\"}\n"),
+		Save->Participant, Save->Group == 1 ? TEXT("A") : TEXT("B"), Save->Runs.Num(), IsExperiment() ? TEXT("true") : TEXT("false"), Calm, bFinalTest ? TEXT("true") : TEXT("false"), int32(FieldNumber(T, S, TEXT("PresetIndex"))), Score, Part.X, Part.Y, Part.Z, Part.W, Hints, InstructorActions, *FString::JoinBy(Cards, TEXT(","), [](const FName& N) { return N.ToString(); }), *Id.ReplaceCharWithEscapedChar(), Scenario, Run.bAdaptive ? TEXT("true") : TEXT("false"), Run.bCritical ? TEXT("true") : TEXT("false"), Best, Walked, Peak,
 		*RowText(R), *RowText(Run.Before), *RowText(Run.After), Run.LevelBefore, Run.LevelAfter, Run.Focus, *Run.Reason.ReplaceCharWithEscapedChar());
 	FFileHelper::SaveStringToFile(Line, *(UCrisisRuntimeToolsLibrary::GetExportDirectory() / TEXT("profile_history.jsonl")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(), FILEWRITE_Append);
 	bFinalTest = false;      // trying again from the review is an ordinary run
+}
+
+/** A row of buttons under the review of the decisions: the same session once more, from shortly before a mistake. */
+void UCrisisProfile::ShowMoments(UUserWidget* Debrief)
+{
+	UVerticalBox* Page = Cast<UVerticalBox>(Debrief->GetWidgetFromName(TEXT("Page_Decisions")));
+	const UTextBlock* Model = Cast<UTextBlock>(Debrief->GetWidgetFromName(TEXT("Ov_SumLabel")));
+	if (!bOfferMoments || !Moments.Num() || !Page || !Model || (MomentRow && MomentRow->GetParent() == Page))
+	{
+		return;
+	}
+	UHorizontalBox* Row = Debrief->WidgetTree->ConstructWidget<UHorizontalBox>();
+	auto Write = [Debrief, Model](const FString& Text, const FLinearColor& Color, float Size)
+	{
+		UTextBlock* T = Debrief->WidgetTree->ConstructWidget<UTextBlock>();
+		FSlateFontInfo Font = Model->GetFont();
+		Font.Size = Size;
+		T->SetFont(Font);
+		T->SetColorAndOpacity(FSlateColor(Color));
+		T->SetText(FText::FromString(Text));
+		return T;
+	};
+	const FLinearColor Ink = FLinearColor::FromSRGBColor(FColor(62, 47, 91));
+	if (UHorizontalBoxSlot* Place = Row->AddChildToHorizontalBox(Write(TEXT("DECIDE AGAIN FROM"), Ink, 20.f)))
+	{
+		Place->SetVerticalAlignment(VAlign_Center);
+	}
+	for (int32 i = 0; i < FMath::Min(4, Moments.Num()); ++i)
+	{
+		UButton* B = Debrief->WidgetTree->ConstructWidget<UButton>();
+		FButtonStyle Look;
+		auto Plate = [](const FColor& C, const FColor& Edge)
+		{
+			FSlateBrush Brush;
+			Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
+			Brush.TintColor = FSlateColor(FLinearColor::FromSRGBColor(C));
+			Brush.OutlineSettings = FSlateBrushOutlineSettings(18.f, FSlateColor(FLinearColor::FromSRGBColor(Edge)), 2.f);
+			Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+			return Brush;
+		};
+		Look.SetNormal(Plate(FColor(255, 214, 165), FColor(236, 170, 104)));
+		Look.SetHovered(Plate(FColor(255, 230, 196), FColor(224, 122, 95)));
+		Look.SetPressed(Plate(FColor(245, 190, 130), FColor(224, 122, 95)));
+		Look.SetNormalPadding(FMargin(22, 12));
+		Look.SetPressedPadding(FMargin(22, 13, 22, 11));
+		B->SetStyle(Look);
+		B->AddChild(Write(FString::Printf(TEXT("%s  %s"), *Clock(Moments[i].Time), SlipName(Moments[i].Mistake)), Ink, 20.f));
+		switch (i)
+		{
+		case 0: B->OnClicked.AddDynamic(this, &UCrisisProfile::Try0); break;
+		case 1: B->OnClicked.AddDynamic(this, &UCrisisProfile::Try1); break;
+		case 2: B->OnClicked.AddDynamic(this, &UCrisisProfile::Try2); break;
+		default: B->OnClicked.AddDynamic(this, &UCrisisProfile::Try3); break;
+		}
+		if (UHorizontalBoxSlot* Place = Row->AddChildToHorizontalBox(B))
+		{
+			Place->SetPadding(FMargin(16, 0, 0, 0));
+			Place->SetVerticalAlignment(VAlign_Center);
+		}
+	}
+	if (UVerticalBoxSlot* Place = Page->AddChildToVerticalBox(Row))
+	{
+		Place->SetPadding(FMargin(0, 10, 0, 0));
+	}
+	MomentRow = Row;
 }
 
 /** One sentence under the recommendation of the debrief overview, the parts of the score and the recommended way on the map. */
@@ -1116,9 +1587,25 @@ void UCrisisProfile::ShowInDebrief()
 		if (It->GetClass()->GetName() == TEXT("WBP_MainMenu_C") && It->GetGameInstance() == GetGameInstance())
 		{
 			// the button shows whose profile is active
+			if (UUserWidget* Button = Cast<UUserWidget>(It->GetWidgetFromName(TEXT("Btn_Daily"))))
+			{
+				const int32 Top = Save ? Save->DailyBest.FindRef(Today()) : 0;
+				const FString Want = Top > 0 ? FString::Printf(TEXT("DAILY CHALLENGE  (BEST %d)"), Top) : FString(TEXT("DAILY CHALLENGE"));
+				const UCrisisLanguage* Lang = GetGameInstance()->GetSubsystem<UCrisisLanguage>();
+				Button->SetIsEnabled(!IsExperiment());
+				Button->WidgetTree->ForEachWidget([&Want, Lang](UWidget* W)
+				{
+					UTextBlock* T = Cast<UTextBlock>(W);
+					if (T && Lang->Source(T).StartsWith(TEXT("DAILY CHALLENGE")) && Lang->Source(T) != Want)
+					{
+						T->SetText(FText::FromString(Want));
+					}
+				});
+			}
 			if (UUserWidget* Button = Cast<UUserWidget>(It->GetWidgetFromName(TEXT("Btn_NewParticipant"))))
 			{
-				const FString Want = FString::Printf(TEXT("NEW PARTICIPANT  (NOW %d, GROUP %s)"), GetParticipant(), GetGroup() == 1 ? TEXT("A") : TEXT("B"));
+				const FString Want = IsExperiment() ? FString::Printf(TEXT("NEW PARTICIPANT  (NOW %d, GROUP %s)"), GetParticipant(), GetGroup() == 1 ? TEXT("A") : TEXT("B"))
+					: FString::Printf(TEXT("NEW PARTICIPANT  (NOW %d, FREE PLAY)"), GetParticipant());
 				const UCrisisLanguage* Lang = GetGameInstance()->GetSubsystem<UCrisisLanguage>();
 				Button->WidgetTree->ForEachWidget([&Want, Lang](UWidget* W)
 				{
@@ -1135,6 +1622,7 @@ void UCrisisProfile::ShowInDebrief()
 		{
 			continue;
 		}
+		ShowMoments(*It);
 		if (UUserWidget* Painter = Cast<UUserWidget>(It->GetWidgetFromName(TEXT("RoutePaint"))))
 		{
 			Painter->SetClipping(EWidgetClipping::ClipToBounds);      // yards reach beyond the drawn part of the plan
@@ -1155,6 +1643,38 @@ void UCrisisProfile::ShowInDebrief()
 			if (Overlay)
 			{
 				Overlay->Follow(Painter, BestRoute, BestRouteCm, WalkedCm);
+				AActor* Replay = FindReplay(It->GetWorld());
+				const float Played = Replay ? float(FieldNumber(Replay->GetClass(), Replay, TEXT("PlayTime"))) : 0.f;
+				// before the replay starts the plan shows how it ended
+				const float At = Played > 0.05f || !Air.Num() ? Played : Air.Last().Time;
+				Overlay->Breathe(Painter, Air, Rooms, DoorPlan, Ghost, At);
+				if (Replay && Ghost.Num() && !GhostMark)
+				{
+					GhostMark = NewObject<UStaticMeshComponent>(Replay);
+					GhostMark->SetMobility(EComponentMobility::Movable);
+					GhostMark->SetupAttachment(Replay->GetRootComponent());
+					GhostMark->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+					GhostMark->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/MainMenu/Materials/Instances/MI_Strip_Amber.MI_Strip_Amber")));
+					GhostMark->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+					GhostMark->SetCastShadow(false);
+					GhostMark->SetRelativeScale3D(FVector(0.055));
+					GhostMark->RegisterComponent();
+				}
+				UFunction* ToModel = Replay ? Replay->FindFunction(TEXT("ToModel")) : nullptr;
+				if (GhostMark && ToModel && Air.Num() > 1)
+				{
+					const float Index = FMath::Clamp((At - Air[0].Time) / 2.f, 0.f, float(Ghost.Num() - 1));
+					const int32 A = int32(Index), B = FMath::Min(A + 1, Ghost.Num() - 1);
+					FStructOnScope Args(ToModel);
+					const FStructProperty* In = FindFProperty<FStructProperty>(ToModel, TEXT("P"));
+					const FStructProperty* Local = FindFProperty<FStructProperty>(ToModel, TEXT("Local"));
+					if (In && Local)
+					{
+						*In->ContainerPtrToValuePtr<FVector>(Args.GetStructMemory()) = FVector(FMath::Lerp(Ghost[A], Ghost[B], Index - A)) - FVector(0, 0, 60);
+						Replay->ProcessEvent(ToModel, Args.GetStructMemory());
+						GhostMark->SetRelativeLocation(*Local->ContainerPtrToValuePtr<FVector>(Args.GetStructMemory()));
+					}
+				}
 			}
 		}
 		const UCrisisLanguage* Lang = GetGameInstance()->GetSubsystem<UCrisisLanguage>();

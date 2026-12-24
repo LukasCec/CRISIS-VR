@@ -44,6 +44,7 @@ public:
  UFUNCTION(BlueprintCallable, Category="Extinguisher") void SetSpray(bool bEnabled);
  UFUNCTION(BlueprintPure, Category="Extinguisher") FVector GetBodyGrabLocation() const;
  UFUNCTION(BlueprintPure, Category="Extinguisher") FVector GetNozzleLocation() const;
+ UFUNCTION(BlueprintPure, Category="Extinguisher") FVector GetNozzleForward() const;
  UFUNCTION(BlueprintPure, Category="Extinguisher|Residue") int32 GetResiduePatchCount() const;
  /** Automation hook; uses exactly the same validated spray path as controller input. */
  UFUNCTION(BlueprintCallable, Category="Extinguisher|Testing") void SetTestInput(bool bEnabled, float LeftGrip, float RightGrip, float LeftTrigger, float RightTrigger);

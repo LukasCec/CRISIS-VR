@@ -128,10 +128,12 @@ float UCrisisExtinguisherComponent::ReadInput(int32 H,bool Trigger) const {
  return V;
 }
 bool UCrisisExtinguisherComponent::IsRunning() const {
- return Manager.IsValid() && BoolValue(Manager.Get(),TEXT("bScenarioRunning"),false) && !BoolValue(Manager.Get(),TEXT("bScenarioFinished"),false);
+ if(!Manager.IsValid()) return Pawn.IsValid();      // the tutorial has no manager
+ return BoolValue(Manager.Get(),TEXT("bScenarioRunning"),false) && !BoolValue(Manager.Get(),TEXT("bScenarioFinished"),false);
 }
 FVector UCrisisExtinguisherComponent::GetBodyGrabLocation() const { return BodySocket?BodySocket->GetComponentLocation():GetOwner()->GetActorLocation(); }
 FVector UCrisisExtinguisherComponent::GetNozzleLocation() const { return Nozzle?Nozzle->GetComponentLocation():GetOwner()->GetActorLocation(); }
+FVector UCrisisExtinguisherComponent::GetNozzleForward() const { return Nozzle?Nozzle->GetForwardVector():GetOwner()->GetActorForwardVector(); }
 bool UCrisisExtinguisherComponent::IsHandFree(int32 H) const {
  if(!Hands[H].IsValid() || Hands[H]->GetAttachParent()!=Grips[H].Get()) return false;
  for(TActorIterator<AActor> It(GetWorld());It;++It) if(*It!=GetOwner()) if(auto* E=It->FindComponentByClass<UCrisisExtinguisherComponent>())

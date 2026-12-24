@@ -94,6 +94,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Fire") void SetFireActive(bool bActive);
 	/** Not part of this session; the linked hazard no longer lights it. */
 	void Withdraw() { bExtinguished = true; bSuppressionFinalized = true; SuppressionProgress = 1.f; VisualFireStrength = 0.f; SetFireActive(false); }
+	/** Already extinguished when a saved situation starts. */
+	void PutOut() { bExtinguished = true; SuppressionProgress = 1.f; VisualFireStrength = 0.f; }
 	/** Session-only training suppression. Does not modify preset defaults or award points. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Fire|Suppression") bool bExtinguished = false;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Fire|Suppression") float SuppressionProgress = 0.f;

@@ -7,6 +7,9 @@
 #include "Components/TextRenderComponent.h"
 #include "CrisisDanger.h"
 #include "CrisisDoorHandleComponent.h"
+#include "CrisisEarthquake.h"
+#include "CrisisFireFX.h"
+#include "CrisisMoment.h"
 #include "CrisisGas.h"
 #include "Sound/SoundBase.h"
 #include "Engine/StaticMesh.h"
@@ -58,6 +61,8 @@ FVector ACrisisTool::BodySize() const
 	case ECrisisToolKind::Hood: return FVector(0.17, 0.17, 0.23);
 	case ECrisisToolKind::Towel: return FVector(0.12, 0.26, 0.08);
 	case ECrisisToolKind::GasDetector: return FVector(0.035, 0.08, 0.16);
+	case ECrisisToolKind::FireBlanket: return FVector(0.07, 0.24, 0.3);
+	case ECrisisToolKind::EmergencyHammer: return FVector(0.26, 0.032, 0.032);
 	default: return FVector(0.03, 0.24, 0.03);
 	}
 }
@@ -89,6 +94,21 @@ void ACrisisTool::Shape()
 		Detail->SetRelativeScale3D(FVector(6.6, 0.1, 0.8));
 		UCrisisLanguage::Write(Label, TEXT("GAS VALVE KEY"));
 		Label->SetWorldSize(3.6f);
+	}
+	else if (Kind == ECrisisToolKind::FireBlanket)
+	{
+		Detail->SetRelativeLocation(FVector(0, 0, -42));      // the two straps
+		Detail->SetRelativeScale3D(FVector(1.1, 0.7, 0.16));
+		UCrisisLanguage::Write(Label, TEXT("FIRE BLANKET"));
+		Label->SetWorldSize(4.2f);
+	}
+	else if (Kind == ECrisisToolKind::EmergencyHammer)
+	{
+		Detail->SetRelativeLocation(FVector(46, 0, 0));      // the head across the front end
+		Detail->SetRelativeScale3D(FVector(0.13, 1.5, 4.2));
+		UCrisisLanguage::Write(Label, TEXT("EMERGENCY HAMMER"));
+		Label->SetWorldSize(3.5f);
+		Label->SetTextRenderColor(FColor(90, 20, 20));
 	}
 	if (BodyMaterial) { Body->SetMaterial(0, BodyMaterial); }
 	if (DetailMaterial) { Detail->SetMaterial(0, DetailMaterial); }
@@ -122,6 +142,10 @@ void ACrisisTool::BeginPlay()
 			{
 				Valves.Add(P);
 			}
+		}
+		else if (ACrisisBreakGlass* B = Cast<ACrisisBreakGlass>(*It))
+		{
+			Panes.Add(B);
 		}
 		else if (UCrisisDoorHandleComponent* H = It->FindComponentByClass<UCrisisDoorHandleComponent>())
 		{
@@ -277,6 +301,12 @@ void ACrisisTool::LetGo()
 {
 	const FVector At = Body->GetComponentLocation();
 	HeldHand = -1;
+	if (bSpread)
+	{
+		bSpread = false;
+		Body->SetWorldScale3D(BodySize());
+		Detail->SetVisibility(true);
+	}
 	if (Kind == ECrisisToolKind::Towel && bWet && SealDoor(At))
 	{
 		return;
@@ -305,7 +335,7 @@ void ACrisisTool::Tick(float DeltaSeconds)
 		Sealed = nullptr;
 	}
 	const APawn* Pawn = UGameplayStatics::GetPlayerPawn(this, 0);
-	if (!Pawn || (Kind == ECrisisToolKind::Hood && bUsed))
+	if (!Pawn || (bUsed && (Kind == ECrisisToolKind::Hood || Kind == ECrisisToolKind::FireBlanket)))
 	{
 		return;
 	}
@@ -330,6 +360,7 @@ void ACrisisTool::Tick(float DeltaSeconds)
 	{
 		return;
 	}
+	bool bGrips[2] = {false, false};
 	for (int32 h = 0; h < 2; ++h)
 	{
 		const bool bGrip = (h == 0 ? bDebugGripLeft : bDebugGripRight) || UCrisisDoorHandleComponent::GripValue(GetWorld(), h == 1) > 0.6f;
@@ -340,6 +371,8 @@ void ACrisisTool::Tick(float DeltaSeconds)
 			if (bNear)
 			{
 				HeldHand = h;
+				bMoved = true;
+				LastTip = FVector::ZeroVector;
 				if (Sealed.IsValid())
 				{
 					if (Danger)
@@ -358,7 +391,7 @@ void ACrisisTool::Tick(float DeltaSeconds)
 					{
 						Danger->ReportPerson(Kind == ECrisisToolKind::GasDetector ? TEXT("GasDetectorUsed") : TEXT("ValveKeyTaken"));
 					}
-					Danger->ShowNotice(Kind == ECrisisToolKind::GasDetector ? TEXT("THE FASTER IT BEEPS,\nTHE MORE GAS IS IN THE AIR") : Kind == ECrisisToolKind::ValveKey ? TEXT("THE MAIN GAS VALVE IS OUTSIDE,\nNEXT TO THE FRONT DOOR") : Kind == ECrisisToolKind::Hood ? TEXT("PULL THE HOOD OVER YOUR HEAD") : TEXT("SOAK IT AT A SINK, THEN LAY IT\nAT THE FOOT OF A CLOSED DOOR"), 5.f);
+					Danger->ShowNotice(Kind == ECrisisToolKind::GasDetector ? TEXT("THE FASTER IT BEEPS,\nTHE MORE GAS IS IN THE AIR") : Kind == ECrisisToolKind::ValveKey ? TEXT("THE MAIN GAS VALVE IS OUTSIDE,\nNEXT TO THE FRONT DOOR") : Kind == ECrisisToolKind::FireBlanket ? TEXT("TAKE IT WITH BOTH HANDS, SPREAD IT\nAND COVER A SMALL FIRE") : Kind == ECrisisToolKind::EmergencyHammer ? TEXT("HIT THE MARKED GLASS\nNEAR ITS EDGE, NOT IN THE MIDDLE") : Kind == ECrisisToolKind::Hood ? TEXT("PULL THE HOOD OVER YOUR HEAD") : TEXT("SOAK IT AT A SINK, THEN LAY IT\nAT THE FOOT OF A CLOSED DOOR"), 5.f);
 				}
 			}
 		}
@@ -366,7 +399,7 @@ void ACrisisTool::Tick(float DeltaSeconds)
 		{
 			LetGo();
 		}
-		bPrev[h] = bGrip;
+		bPrev[h] = bGrips[h] = bGrip;
 	}
 	if (HeldHand < 0)
 	{
@@ -374,6 +407,16 @@ void ACrisisTool::Tick(float DeltaSeconds)
 	}
 	Body->SetWorldLocationAndRotation(Hand[HeldHand]->GetComponentLocation(), Hand[HeldHand]->GetComponentRotation());
 	const FVector Now = Body->GetComponentLocation();
+	if (Kind == ECrisisToolKind::FireBlanket)
+	{
+		UpdateBlanket(Hand[HeldHand]->GetComponentLocation(), Hand[1 - HeldHand]->GetComponentLocation(), bGrips[1 - HeldHand], DeltaSeconds);
+		return;
+	}
+	if (Kind == ECrisisToolKind::EmergencyHammer)
+	{
+		UpdateHammer(DeltaSeconds);
+		return;
+	}
 	if (Kind == ECrisisToolKind::Hood)
 	{
 		const UCameraComponent* Cam = Pawn->FindComponentByClass<UCameraComponent>();
@@ -414,5 +457,309 @@ void ACrisisTool::Tick(float DeltaSeconds)
 		{
 			Danger->ShowNotice(TEXT("THE TOWEL IS WET"), 2.5f);
 		}
+	}
+}
+
+void ACrisisTool::Drape(const FTransform& At)
+{
+	bUsed = bMoved = true;
+	bSpread = false;
+	HeldHand = -1;
+	Body->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+	if (BodyMaterial)
+	{
+		Body->SetMaterial(0, BodyMaterial);
+	}
+	Detail->SetVisibility(false);
+	Body->SetWorldTransform(At);
+}
+
+/** Both hands hold the upper edge; lowered over a small fire it takes away the air. */
+void ACrisisTool::UpdateBlanket(const FVector& Own, const FVector& Other, bool bBoth, float Dt)
+{
+	const FVector Across = Other - Own;
+	const double Wide = Across.Size();
+	const bool bOpen = bBoth && Wide > 18.0 && Wide < 170.0;
+	if (bOpen != bSpread)
+	{
+		bSpread = bOpen;
+		Detail->SetVisibility(!bOpen);
+		Pulse(HeldHand, 0.4f);
+	}
+	if (!bOpen)
+	{
+		CoverClock = 0.f;
+		Body->SetWorldScale3D(BodySize());
+		return;
+	}
+	const FVector Along = Across.GetSafeNormal2D(), Middle = (Own + Other) * 0.5;
+	Body->SetWorldScale3D(FVector(0.008, FMath::Clamp(Wide, 55.0, 125.0) / 100.0 + 0.1, 0.85));
+	Body->SetWorldLocationAndRotation(Middle - FVector(0, 0, 40), FRotator(0, FVector(-Along.Y, Along.X, 0).Rotation().Yaw + 180.0, 0));
+	ACrisisFireSource* Under = nullptr;
+	for (TActorIterator<ACrisisFireSource> It(GetWorld()); It; ++It)
+	{
+		const FVector D = Middle - It->GetActorLocation();
+		if (!It->IsFireActive() || It->bSparks || It->bExtinguished || FMath::Abs(D.Z) > 220.0)
+		{
+			continue;
+		}
+		if (It->Size != ECrisisFireSize::Small)
+		{
+			if (D.Size2D() < 190.0 && !bTooBig && Danger)
+			{
+				bTooBig = true;
+				Danger->ShowNotice(TEXT("THIS FIRE IS TOO BIG FOR A BLANKET.\nGET AWAY AND CLOSE THE DOOR"), 5.f);
+			}
+			continue;
+		}
+		if (D.Size2D() < 75.0 && D.Z > -30.0 && D.Z < 125.0)
+		{
+			Under = *It;
+		}
+	}
+	CoverClock = Under ? CoverClock + Dt : 0.f;
+	if (CoverClock < 0.7f)
+	{
+		return;
+	}
+	Pulse(0, 0.8f);
+	Pulse(1, 0.8f);
+	Drape(FTransform(FRotator(0, Body->GetComponentRotation().Yaw, 0), Under->GetActorLocation() + FVector(0, 0, 4), FVector(1.15, 1.0, 0.3)));
+	Under->ApplyExtinguisherDose(1.f);
+	if (Danger)
+	{
+		Danger->ReportPerson(TEXT("FireBlanketUsed"));
+		Danger->ReportPerson(TEXT("FireSuppressed"));
+		Danger->ShowNotice(TEXT("THE FIRE IS OUT OF AIR.\nLEAVE THE BLANKET ON IT"), 5.f);
+	}
+}
+
+void ACrisisTool::UpdateHammer(float Dt)
+{
+	const FVector Tip = Body->GetComponentLocation() + Body->GetForwardVector() * 14.f;
+	if (!LastTip.IsZero())
+	{
+		for (ACrisisBreakGlass* P : Panes)
+		{
+			if (P && P->Strike(LastTip, Tip, Dt))
+			{
+				Pulse(HeldHand, 1.f);
+				bUsed |= P->bBroken;
+			}
+		}
+	}
+	LastTip = Tip;
+}
+
+void ACrisisTool::Remember(FCrisisMoment& Out) const
+{
+	if (!bMoved && !bUsed)
+	{
+		return;
+	}
+	FCrisisMomentTool& T = Out.Tools.Add(GetFName());
+	T.At = Body->GetComponentTransform();
+	T.bUsed = bUsed;
+	T.bWet = bWet;
+	T.bHinted = bHinted;
+	T.bLaid = Sealed.IsValid();
+	if (bSpread)
+	{
+		T.At.SetScale3D(BodySize());
+	}
+}
+
+/** What was in the hand lies at the feet of the player. */
+void ACrisisTool::Recall(const FCrisisMoment& In)
+{
+	const FCrisisMomentTool* T = In.Tools.Find(GetFName());
+	if (!T)
+	{
+		return;
+	}
+	bMoved = true;
+	bUsed = T->bUsed;
+	bWet = T->bWet;
+	bHinted = T->bHinted;
+	if (bWet && WetMaterial)
+	{
+		Body->SetMaterial(0, WetMaterial);
+	}
+	if (Kind == ECrisisToolKind::FireBlanket && bUsed)
+	{
+		Drape(T->At);
+		return;
+	}
+	Body->SetWorldTransform(T->At);
+	if (Kind == ECrisisToolKind::Hood && bUsed)
+	{
+		Body->SetVisibility(false, true);
+	}
+	else if (!T->bLaid || !SealDoor(T->At.GetLocation()))
+	{
+		LetGo();
+	}
+}
+
+// ------------------------------------------------------------------ emergency glass
+ACrisisBreakGlass::ACrisisBreakGlass()
+{
+	PrimaryActorTick.bCanEverTick = false;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+	Pane = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Pane"));
+	Pane->SetupAttachment(RootComponent);
+	Pane->SetStaticMesh(Cube.Object);
+	Pane->SetCollisionProfileName(TEXT("BlockAll"));
+	Pane->SetCastShadow(false);
+	Label = CreateDefaultSubobject<UTextRenderComponent>(TEXT("Label"));
+	Label->SetupAttachment(RootComponent);
+	Label->SetHorizontalAlignment(EHTA_Center);
+	Label->SetVerticalAlignment(EVRTA_TextCenter);
+	Label->SetTextRenderColor(FColor(200, 40, 40));
+	Label->SetWorldSize(11.f);
+	ShardsIn = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShardsIn"));
+	ShardsOut = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShardsOut"));
+	for (UStaticMeshComponent* S : {ShardsIn.Get(), ShardsOut.Get()})
+	{
+		S->SetupAttachment(RootComponent);
+		S->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		S->SetHiddenInGame(true);
+		S->SetVisibility(false);
+	}
+}
+
+void ACrisisBreakGlass::Shape()
+{
+	Pane->SetRelativeLocation(FVector(0, 0, Size.Y * 0.5));
+	Pane->SetRelativeScale3D(FVector(0.03, Size.X / 100.0, Size.Y / 100.0));
+	if (GlassMaterial)
+	{
+		Pane->SetMaterial(0, GlassMaterial);
+	}
+	Label->SetRelativeLocation(FVector(3, 0, 175));
+	if (TextMaterial)
+	{
+		Label->SetTextMaterial(TextMaterial);
+	}
+	UCrisisLanguage::Write(Label, TEXT("EMERGENCY EXIT\nBREAK THE GLASS NEAR THE EDGE"));
+	for (UStaticMeshComponent* S : {ShardsIn.Get(), ShardsOut.Get()})
+	{
+		S->SetStaticMesh(ShardMesh);
+		S->SetRelativeLocation(FVector(S == ShardsIn ? 65 : -65, 0, 1));
+		S->SetRelativeScale3D(FVector(1, FMath::Min(2.5, Size.X / 100.0), 1));
+	}
+}
+
+void ACrisisBreakGlass::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	Shape();
+}
+
+void ACrisisBreakGlass::BeginPlay()
+{
+	Super::BeginPlay();
+	Shape();
+}
+
+bool ACrisisBreakGlass::Strike(const FVector& From, const FVector& To, float Dt)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (bBroken || Dt <= 0.f || Now - LastHit < 0.25)
+	{
+		return false;
+	}
+	const FVector A = GetActorTransform().InverseTransformPosition(From), B = GetActorTransform().InverseTransformPosition(To);
+	const bool bThere = FMath::Abs(B.X) < 7.0 || A.X * B.X < 0.0;
+	if (!bThere || FMath::Abs(B.X) >= FMath::Abs(A.X) + 4.0 || FMath::Abs(B.X - A.X) / Dt < 110.0 || FMath::Abs(B.Y) > Size.X * 0.5 || B.Z < 0.0 || B.Z > Size.Y)
+	{
+		return false;
+	}
+	LastHit = Now;
+	ACrisisDangerSystem* Danger = nullptr;
+	const ACrisisEarthquakeController* Quake = nullptr;
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		Danger = Danger ? Danger : Cast<ACrisisDangerSystem>(*It);
+		Quake = Quake ? Quake : Cast<ACrisisEarthquakeController>(*It);
+	}
+	if (HitSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, HitSound, To, FRotator::ZeroRotator, 0.9f, 1.5f, 0.f, Danger ? Danger->WorldAttenuation : nullptr);
+	}
+	if (Quake && Quake->Phase == ECrisisQuakePhase::Calm)
+	{
+		if (Danger)
+		{
+			Danger->ShowNotice(TEXT("ONLY IN AN EMERGENCY"), 3.f);
+		}
+		return true;
+	}
+	const bool bEdge = Size.X * 0.5 - FMath::Abs(B.Y) < 55.0 || B.Z < 45.0;
+	Damage += bEdge ? 0.5f : 0.12f;
+	if (Damage >= 1.f)
+	{
+		Shatter();
+		return true;
+	}
+	if (CrackMaterial)
+	{
+		// a small star where it was hit
+		for (int32 i = 0; i < 4; ++i)
+		{
+			UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+			C->SetupAttachment(RootComponent);
+			C->SetStaticMesh(Pane->GetStaticMesh());
+			C->SetMaterial(0, CrackMaterial);
+			C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			C->SetCastShadow(false);
+			C->SetRelativeLocationAndRotation(FVector(0, B.Y, B.Z), FRotator(0, 0, i * 45.f + 17.f));
+			C->SetRelativeScale3D(FVector(0.036, bEdge ? 0.5 : 0.22, 0.004));
+			C->RegisterComponent();
+			Cracks.Add(C);
+		}
+	}
+	if (!bEdge && Danger)
+	{
+		Danger->ShowNotice(TEXT("THE MIDDLE IS THE STRONGEST PART.\nHIT IT NEAR THE EDGE"), 4.f);
+	}
+	return true;
+}
+
+void ACrisisBreakGlass::Shatter(bool bQuiet)
+{
+	if (bBroken)
+	{
+		return;
+	}
+	bBroken = true;
+	Damage = 1.f;
+	Pane->SetVisibility(false);
+	Pane->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Label->SetVisibility(false);
+	for (UStaticMeshComponent* C : Cracks)
+	{
+		C->DestroyComponent();
+	}
+	Cracks.Reset();
+	for (UStaticMeshComponent* S : {ShardsIn.Get(), ShardsOut.Get()})
+	{
+		S->SetHiddenInGame(false);
+		S->SetVisibility(true);
+	}
+	if (bQuiet)
+	{
+		return;
+	}
+	for (TActorIterator<ACrisisDangerSystem> It(GetWorld()); It; ++It)
+	{
+		if (BreakSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, BreakSound, Pane->GetComponentLocation(), FRotator::ZeroRotator, 1.f, 1.f, 0.f, It->WorldAttenuation);
+		}
+		It->ReportPerson(TEXT("EmergencyGlassBroken"));
+		It->ShowNotice(TEXT("THE WAY OUT IS OPEN.\nMIND THE SHARDS"), 4.f);
+		break;
 	}
 }

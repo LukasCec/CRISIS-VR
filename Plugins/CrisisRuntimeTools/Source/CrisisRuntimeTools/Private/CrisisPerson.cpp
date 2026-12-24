@@ -1,19 +1,18 @@
 #include "CrisisPerson.h"
 #include "CrisisLanguage.h"
 #include "CrisisGas.h"
+#include "CrisisPersonAnim.h"
 
 #include "AIController.h"
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
-#include "Components/PoseableMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "CrisisDanger.h"
 #include "CrisisDoorHandleComponent.h"
 #include "CrisisEarthquake.h"
-#include "Engine/SkinnedAsset.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -36,7 +35,7 @@ ACrisisPerson::ACrisisPerson()
 	GetMesh()->SetRelativeLocationAndRotation(FVector(0, 0, -89), FRotator(0, -90, 0));
 	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
-	GetMesh()->bCastDynamicShadow = false;
+	GetMesh()->SetAnimInstanceClass(UCrisisPersonAnim::StaticClass());
 	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* M = GetCharacterMovement();
 	M->bOrientRotationToMovement = true;
@@ -53,6 +52,11 @@ void ACrisisPerson::BeginPlay()
 	StartPoint = GetActorLocation();
 	MeshBase = GetMesh()->GetRelativeLocation();
 	bChild = State == ECrisisPersonState::Hiding;
+	if (!Cast<UCrisisPersonAnim>(GetMesh()->GetAnimInstance()))
+	{
+		GetMesh()->SetAnimInstanceClass(UCrisisPersonAnim::StaticClass());
+	}
+	GetMesh()->SetCastShadow(true);
 	if (State == ECrisisPersonState::Passerby)
 	{
 		bTakesPart = false;
@@ -66,8 +70,6 @@ void ACrisisPerson::BeginPlay()
 	if (State == ECrisisPersonState::Trapped)
 	{
 		GetCharacterMovement()->DisableMovement();      // the shelf must not push them away
-		// flat on the floor, face down
-		GetMesh()->SetRelativeLocationAndRotation(FVector(-85, 0, -75), FRotator(-90, 0, 0).Quaternion() * FRotator(0, -90, 0).Quaternion());
 		if (TrapActor)
 		{
 			if (USceneComponent* R = TrapActor->GetRootComponent())
@@ -101,7 +103,7 @@ void ACrisisPerson::BeginPlay()
 	Speech->SetHorizontalAlignment(EHTA_Center);
 	Speech->SetVerticalAlignment(EVRTA_TextBottom);
 	Speech->SetWorldSize(9.f);
-	Speech->SetTextRenderColor(FColor(255, 235, 190));
+	Speech->SetTextRenderColor(FColor(20, 22, 40));
 	Speech->SetCastShadow(false);
 	Speech->SetVisibility(false);
 	if (SpeechMaterial)
@@ -115,7 +117,11 @@ void ACrisisPerson::BeginPlay()
 	SpeechBack->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SpeechBack->SetCastShadow(false);
 	SpeechBack->SetVisibility(false);
-	UMaterialInterface* Back = Danger ? Danger->NoticeBackMaterial.Get() : nullptr;
+	if (UStaticMesh* Bubble = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Props/Toon/SM_Bubble.SM_Bubble")))
+	{
+		SpeechBack->SetStaticMesh(Bubble);
+	}
+	UMaterialInterface* Back = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Props/Materials/MI_Bubble.MI_Bubble"));
 	if (!Back)
 	{
 		Back = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Props/Materials/MI_NoticePlate.MI_NoticePlate"));      // the tutorial has no danger system
@@ -134,7 +140,7 @@ void ACrisisPerson::Say(const FString& Text, float Seconds)
 		Speech->SetVisibility(true);
 		const FVector Size = Speech->GetTextLocalSize();
 		SpeechBack->SetRelativeLocation(FVector(-0.8, 0, Size.Z * 0.5));
-		SpeechBack->SetRelativeScale3D(FVector(0.005, (Size.Y + 5) / 100.0, (Size.Z + 4) / 100.0));
+		SpeechBack->SetRelativeScale3D(FVector(0.01, (Size.Y + 9) / 100.0, (Size.Z + 7) / 100.0));
 		SpeechBack->SetVisibility(true);
 		SpeechLeft = Seconds;
 	}
@@ -151,6 +157,37 @@ void ACrisisPerson::SetState(ECrisisPersonState New)
 		{
 			AI->StopMovement();
 		}
+	}
+}
+
+void ACrisisPerson::Remember(FCrisisMomentPerson& Out) const
+{
+	Out.Name = GetFName();
+	Out.At = GetActorTransform();
+	Out.State = uint8(State);
+	Out.bTakesPart = bTakesPart;
+	Out.bHidden = IsHidden();
+	Out.bSupported = bSupported;
+	Out.LiftClock = LiftClock;
+	Out.FollowDistance = FollowDistance;
+}
+
+void ACrisisPerson::Recall(const FCrisisMomentPerson& In)
+{
+	if (!In.bTakesPart)
+	{
+		return;      // the choice of this session has already taken them out
+	}
+	SetActorLocationAndRotation(In.At.GetLocation(), In.At.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+	bSupported = In.bSupported;
+	LiftClock = In.LiftClock;
+	FollowDistance = In.FollowDistance;
+	SetState(ECrisisPersonState(In.State));
+	if (In.bHidden)
+	{
+		SetActorHiddenInGame(true);
+		SetActorEnableCollision(false);
+		GetCharacterMovement()->DisableMovement();
 	}
 }
 
@@ -343,7 +380,6 @@ void ACrisisPerson::Free()
 	{
 		TrapActor->SetActorEnableCollision(false);
 	}
-	GetMesh()->SetRelativeLocationAndRotation(MeshBase, FRotator(0, -90, 0));
 	GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	bGreeted = true;
 	CallAgain = 4.f;
@@ -362,37 +398,17 @@ void ACrisisPerson::BuildWheelchair()
 	M->bCanWalkOffLedges = false;      // never down the stairs
 	M->MaxStepHeight = 5.f;
 	M->MaxWalkSpeed = 190.f;
-	UPoseableMeshComponent* Pose = NewObject<UPoseableMeshComponent>(this);
-	Pose->SetupAttachment(GetRootComponent());
-	Pose->SetSkinnedAssetAndUpdate(GetMesh()->GetSkinnedAsset());
-	Pose->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Pose->bCastDynamicShadow = false;
-	Pose->RegisterComponent();
-	Pose->SetRelativeLocationAndRotation(MeshBase + FVector(-14, 0, -42), FRotator(0, -90, 0));
-	for (int32 i = 0; i < GetMesh()->GetNumMaterials(); ++i)
+	bChair = true;
+	if (UStaticMesh* Chair = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Props/Toon/SM_Wheelchair_01.SM_Wheelchair_01")))
 	{
-		Pose->SetMaterial(i, GetMesh()->GetMaterial(i));
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+		C->SetupAttachment(GetRootComponent());
+		C->SetStaticMesh(Chair);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->RegisterComponent();
+		C->SetRelativeLocation(FVector(0, 0, -88));
+		return;
 	}
-	const auto Aim = [Pose](const TCHAR* Bone, const TCHAR* Next, const FVector& Dir)
-	{
-		const FVector Now = (Pose->GetBoneLocationByName(Next, EBoneSpaces::ComponentSpace) - Pose->GetBoneLocationByName(Bone, EBoneSpaces::ComponentSpace)).GetSafeNormal();
-		const FQuat Old = Pose->GetBoneRotationByName(Bone, EBoneSpaces::ComponentSpace).Quaternion();
-		Pose->SetBoneRotationByName(Bone, (FQuat::FindBetweenNormals(Now, Dir.GetSafeNormal()) * Old).Rotator(), EBoneSpaces::ComponentSpace);
-	};
-	// the figure looks along +Y of its own space
-	for (const TCHAR* S : {TEXT("_l"), TEXT("_r")})
-	{
-		const float Side = Pose->GetBoneLocationByName(*(FString(TEXT("thigh")) + S), EBoneSpaces::ComponentSpace).X > 0 ? 1.f : -1.f;
-		const FString Thigh = FString(TEXT("thigh")) + S, Calf = FString(TEXT("calf")) + S, Foot = FString(TEXT("foot")) + S, Ball = FString(TEXT("ball")) + S;
-		const FString Upper = FString(TEXT("upperarm")) + S, Lower = FString(TEXT("lowerarm")) + S, Hand = FString(TEXT("hand")) + S;
-		Aim(*Thigh, *Calf, FVector(Side * 0.08, 1, 0.02));
-		Aim(*Calf, *Foot, FVector(0, 0.12, -1));
-		Aim(*Foot, *Ball, FVector(Side * 0.1, 1, -0.35));
-		Aim(*Upper, *Lower, FVector(Side * 0.25, 0.25, -1));
-		Aim(*Lower, *Hand, FVector(-Side * 0.35, 1, -0.05));
-	}
-	GetMesh()->SetVisibility(false);
-	GetMesh()->SetComponentTickEnabled(false);
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	UStaticMesh* Round = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	UMaterialInterface* Dark = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Props/Materials/MI_BlackPlastic.MI_BlackPlastic"));
@@ -515,6 +531,48 @@ void ACrisisPerson::UpdateHiding(float Dt, const FVector& Head, float Flat, bool
 	{
 		Reassure();
 	}
+}
+
+void ACrisisPerson::UpdateBody(const FVector& Head, float PlayerFloor)
+{
+	UCrisisPersonAnim* A = Cast<UCrisisPersonAnim>(GetMesh()->GetAnimInstance());
+	if (!A)
+	{
+		return;
+	}
+	const FVector At = GetActorLocation();
+	const bool bPeril = !(Quake && Quake->Phase == ECrisisQuakePhase::Calm);
+	ECrisisClip Want = ECrisisClip::Idle;
+	switch (State)
+	{
+	case ECrisisPersonState::Trapped: Want = ECrisisClip::Lie; break;
+	case ECrisisPersonState::Injured: Want = bPeril ? ECrisisClip::Hurt : ECrisisClip::Idle; break;
+	case ECrisisPersonState::Hiding: Want = !bPeril ? ECrisisClip::Idle : bGreeted ? ECrisisClip::Scared : ECrisisClip::Cower; break;
+	case ECrisisPersonState::Frozen: Want = bPeril && bTrembles ? ECrisisClip::Scared : ECrisisClip::Idle; break;
+	case ECrisisPersonState::Stubborn: Want = bPeril ? ECrisisClip::Impatient : ECrisisClip::Idle; break;
+	case ECrisisPersonState::Lost: Want = ECrisisClip::Wave; break;
+	case ECrisisPersonState::Passerby: Want = Step == 1 ? ECrisisClip::Scared : Step == 3 ? ECrisisClip::Wave : ECrisisClip::Idle; break;
+	default: break;
+	}
+	if (bChair)
+	{
+		Want = ECrisisClip::Sit;
+	}
+	else if (bDucked)
+	{
+		Want = ECrisisClip::Cower;
+	}
+	A->Stand = Want;
+	A->bLimp = bSupported;
+	A->bTalking = SpeechLeft > 0.f;
+	// under the smoke, or like the player who leads them
+	const float Smoke = Danger ? Danger->GetSmokeAt(At + FVector(0, 0, 70)) : 0.f;
+	A->bLow = !bSupported && !bChair && (Smoke > (A->bLow ? 0.2f : 0.3f) || (State == ECrisisPersonState::Following && Head.Z - (PlayerFloor - 90.f) < 118.f));
+	const FVector To = GetActorTransform().InverseTransformPositionNoScale(Head) - FVector(0, 0, 62);
+	const float Yaw = float(FMath::RadiansToDegrees(FMath::Atan2(To.Y, To.X)));
+	const bool bLook = To.Size() < 520.0 && FMath::Abs(To.Z) < 160.0 && FMath::Abs(Yaw) < 105.f && bPeril | (To.Size() < 330.0);
+	A->WantYaw = bLook ? FMath::Clamp(Yaw, -68.f, 68.f) : 0.f;
+	A->WantPitch = bLook ? FMath::Clamp(float(FMath::RadiansToDegrees(FMath::Atan2(To.Z, To.Size2D()))), -28.f, 28.f) : 0.f;
 }
 
 bool ACrisisPerson::SeesPlayer(const FVector& Head) const
@@ -657,6 +715,7 @@ void ACrisisPerson::Tick(float DeltaSeconds)
 			SpeechBack->SetVisibility(false);
 		}
 	}
+	UpdateBody(Head, float(Player->GetActorLocation().Z));
 	if (State == ECrisisPersonState::Out || State == ECrisisPersonState::InLift || State == ECrisisPersonState::InRefuge)
 	{
 		return;
@@ -675,7 +734,7 @@ void ACrisisPerson::Tick(float DeltaSeconds)
 		UpdatePasserby(DeltaSeconds, Head, Flat, bLevel);
 		return;
 	}
-	if (Quake && Quake->Phase == ECrisisQuakePhase::Calm)
+	if ((Quake && Quake->Phase == ECrisisQuakePhase::Calm) || (Danger && Danger->bCalm))
 	{
 		return;      // an ordinary day: nobody needs help yet
 	}
@@ -719,8 +778,6 @@ void ACrisisPerson::Tick(float DeltaSeconds)
 	}
 	if (State == ECrisisPersonState::Frozen)
 	{
-		// trembling
-		GetMesh()->SetRelativeLocation(MeshBase + FVector(FMath::Sin(Age * 47.f), FMath::Sin(Age * 61.f), 0) * (bTrembles ? 0.25f : 0.f));
 		if (!bGreeted && bLevel && Flat < 380.f && SeesPlayer(Head) && ClearLine(Head))
 		{
 			bGreeted = true;
@@ -752,12 +809,6 @@ void ACrisisPerson::Tick(float DeltaSeconds)
 	{
 		UpdateHiding(DeltaSeconds, Head, Flat, bLevel);
 		return;
-	}
-	if (bSupported)
-	{
-		// limping
-		const float Speed = float(GetVelocity().Size2D());
-		GetMesh()->SetRelativeLocation(MeshBase - FVector(0, 0, FMath::Max(0.f, FMath::Sin(Age * 5.f)) * FMath::Min(4.f, Speed * 0.05f)));
 	}
 	Think += DeltaSeconds;
 	if (Think < 0.35f)

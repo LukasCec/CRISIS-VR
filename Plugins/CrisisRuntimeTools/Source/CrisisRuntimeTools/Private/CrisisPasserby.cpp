@@ -3,7 +3,6 @@
 #include "CrisisPerson.h"
 
 #include "AIController.h"
-#include "Components/PoseableMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "CrisisDanger.h"
 #include "CrisisDoorHandleComponent.h"
@@ -11,7 +10,6 @@
 #include "CrisisGas.h"
 #include "CrisisProfile.h"
 #include "Engine/GameInstance.h"
-#include "Engine/SkinnedAsset.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -27,45 +25,6 @@ void ACrisisPerson::Duck(bool bDown)
 		return;
 	}
 	bDucked = bDown;
-	if (bDown && !DuckPose)
-	{
-		UPoseableMeshComponent* Pose = NewObject<UPoseableMeshComponent>(this);
-		Pose->SetupAttachment(GetRootComponent());
-		Pose->SetSkinnedAssetAndUpdate(GetMesh()->GetSkinnedAsset());
-		Pose->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Pose->bCastDynamicShadow = false;
-		Pose->RegisterComponent();
-		for (int32 i = 0; i < GetMesh()->GetNumMaterials(); ++i)
-		{
-			Pose->SetMaterial(i, GetMesh()->GetMaterial(i));
-		}
-		const auto Aim = [Pose](const FString& Bone, const FString& Next, const FVector& Dir)
-		{
-			const FVector Now = (Pose->GetBoneLocationByName(*Next, EBoneSpaces::ComponentSpace) - Pose->GetBoneLocationByName(*Bone, EBoneSpaces::ComponentSpace)).GetSafeNormal();
-			const FQuat Old = Pose->GetBoneRotationByName(*Bone, EBoneSpaces::ComponentSpace).Quaternion();
-			Pose->SetBoneRotationByName(*Bone, (FQuat::FindBetweenNormals(Now, Dir.GetSafeNormal()) * Old).Rotator(), EBoneSpaces::ComponentSpace);
-		};
-		// the figure looks along +Y of its own space: kneeling, the back bent forward, the arms over the head
-		Aim(TEXT("spine_01"), TEXT("neck_01"), FVector(0, 1, 0.55));
-		for (const FString& S : {FString(TEXT("_l")), FString(TEXT("_r"))})
-		{
-			const float Side = Pose->GetBoneLocationByName(*(TEXT("thigh") + S), EBoneSpaces::ComponentSpace).X > 0 ? 1.f : -1.f;
-			Aim(TEXT("thigh") + S, TEXT("calf") + S, FVector(Side * 0.12, 0.75, -0.65));
-			Aim(TEXT("calf") + S, TEXT("foot") + S, FVector(0, -1, -0.05));
-			Aim(TEXT("foot") + S, TEXT("ball") + S, FVector(0, -0.6, -0.8));
-			Aim(TEXT("upperarm") + S, TEXT("lowerarm") + S, FVector(Side * 0.5, 0.9, 0.45));
-			Aim(TEXT("lowerarm") + S, TEXT("hand") + S, FVector(-Side * 0.8, -0.35, 0.35));
-		}
-		// the knees touch the floor
-		const float Knee = float(FMath::Min(Pose->GetBoneLocationByName(TEXT("calf_l"), EBoneSpaces::ComponentSpace).Z, Pose->GetBoneLocationByName(TEXT("foot_l"), EBoneSpaces::ComponentSpace).Z));
-		Pose->SetRelativeLocationAndRotation(MeshBase - FVector(0, 0, Knee - 6.f), FRotator(0, -90, 0));
-		DuckPose = Pose;
-	}
-	if (DuckPose)
-	{
-		DuckPose->SetVisibility(bDown);
-		GetMesh()->SetVisibility(!bDown);
-	}
 }
 
 bool ACrisisPerson::IsStartled(const FVector& Head) const

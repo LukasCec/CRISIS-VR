@@ -16,7 +16,10 @@ enum class ECrisisTutorialKind : uint8
 	OpenDoor,     // Target: a door, opened by the player
 	Crouch,       // head below the smoke inside the area
 	TouchDoor,    // Target: a door that has to be felt with the hand
-	Person        // Target: a person who has to be won over
+	Person,       // Target: a person who has to be won over
+	Sort,         // Target: folders and a tray (CrisisErrand), everything in the tray
+	Press,        // Target: something to point at and press; Unlocks may be a light
+	Spray         // Target: an extinguisher; the jet has to meet the area
 };
 
 USTRUCT(BlueprintType)
@@ -60,6 +63,8 @@ private:
 	void ShowBoard(int32 Index, bool bDone);
 	bool IsDoing(const FCrisisTutorialStep& S, const FVector& Head, float Dt) const;
 	static void SetLocked(AActor* Door, bool bLocked);
+	/** Whatever a later step needs stays quiet until its turn. */
+	static void SetReady(AActor* Target, bool bReady);
 
 	UPROPERTY(Transient) TArray<TObjectPtr<UTextRenderComponent>> Texts;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Backs;

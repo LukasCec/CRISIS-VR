@@ -26,10 +26,10 @@ namespace
 	{
 		switch (S)
 		{
-		case ECrisisFireSize::Small: return {5800.f, 520.f};
-		case ECrisisFireSize::Medium: return {15500.f, 700.f};
-		case ECrisisFireSize::Large: return {31000.f, 900.f};
-		default: return {48000.f, 1100.f};
+		case ECrisisFireSize::Small: return {1500.f, 520.f};
+		case ECrisisFireSize::Medium: return {3400.f, 700.f};
+		case ECrisisFireSize::Large: return {5600.f, 900.f};
+		default: return {8000.f, 1100.f};
 		}
 	}
 

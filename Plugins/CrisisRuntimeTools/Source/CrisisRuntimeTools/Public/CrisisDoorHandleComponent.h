@@ -38,6 +38,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Crisis|Door")
 	void BlowOpen(float Speed = 420.f);
 
+	/** Puts the leaf at an angle at once, without any event (a saved situation is restored). */
+	void PlaceAt(float Angle);
+
 	/** Somebody else (not the player) opens or closes the door; no player event is reported. A locked or held door does not move. */
 	bool MoveByOther(bool bOpen);
 	/** Squeeze of a hand on any supported controller, 0..1. */

@@ -2,8 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "CrisisMoment.h"
 #include "CrisisDanger.generated.h"
 
+class ACrisisErrand;
 class ACrisisFireSource;
 class ACrisisGasController;
 class ACrisisPerson;
@@ -127,6 +129,27 @@ public:
 	bool IsPersonOut(const ACrisisPerson* P) const;
 	void ReportPerson(FName EventId);
 	bool IsRunning() const;
+	/** An ordinary day: the player sorts folders, nothing burns yet. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Calm") bool bCalm = false;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Calm") float CalmSeconds = 0.f;
+	/** The fire breaks out at the latest after this time, or as soon as this many folders are in the tray. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Calm") float CalmLimit = 60.f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Calm") int32 CalmFolders = 2;
+	/** A second try starts in the middle of the action. */
+	void SkipCalm() { bCalmChosen = true; }
+	/** The air, the doors and the player every two seconds, for the review. */
+	TArray<FCrisisAirSample> Air;
+	/** The door leaves of the links, in the order of FCrisisAirSample::Doors. */
+	TArray<FCrisisPlanPart> DoorPlan() const;
+	/** A saved situation can be put back now. */
+	bool CanRestore() const;
+	/** The instructor at the computer starts the prepared event of this scenario: darkness, a faster leak or an aftershock. */
+	UFUNCTION(BlueprintCallable, Category = "Director") bool StartEvent();
+	/** Situations shortly before the mistakes of this run (at most four). */
+	const TArray<FCrisisMoment>& GetMoments() const { return Moments; }
+	UFUNCTION(BlueprintPure, Category = "Moments") int32 CountMoments() const { return Moments.Num(); }
+	/** Puts the building, the people and the player back into that situation. */
+	void Restore(const FCrisisMoment& M);
 	/** The fire alarm of the building sounds. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Danger") bool bAlarmOn = false;
 	/** Something out of the ordinary has begun: the first sign of the fire, or the explosion. */
@@ -190,6 +213,13 @@ private:
 	void Collapse();
 	void BeginFlow();
 	void UpdateFlow(float Dt);
+	bool UpdateCalm(float Dt);
+	void UpdateMoments(float Dt);
+	void Capture(float Now);
+	void KeepMoment(FName Mistake, float Now);
+	void DarkenFailing();
+	void SampleAir(float Dt);
+	void UpdateSignal(float Dt);
 	void UpdateShelter(float Dt);
 	bool UpdateLimit(float Dt);
 	void BeginCall(AActor* Phone);
@@ -240,12 +270,23 @@ private:
 	TArray<TPair<TWeakObjectPtr<UPointLightComponent>, float>> FailingLights;
 	TSet<int32> DarkSpaces;
 	bool bFirstSign = false;
+	UPROPERTY(Transient) TObjectPtr<ACrisisErrand> Errand;
+	bool bCalmChosen = false, bReactionAdjusted = false, bRestored = false, bQuietLights = false;
+	int32 CalmSpace = -1, SeenEvents = 0;
+	TArray<FCrisisMoment> Moments, Ring;
+	float MomentClock = 0.f, CaptureClock = 0.f, WalkedCm = 0.f, PeakExposure = 0.f;
+	FVector LastHead = FVector::ZeroVector;
 	TSet<TWeakObjectPtr<const AActor>> SealedDoors;
 	TArray<TPair<TWeakObjectPtr<UPointLightComponent>, float>> BlinkLights;
 	float BlinkClock = 0.f;
 	TArray<int32> FailingSpaces;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> NoticeBack;
 	float NoticeLeft = 0.f, KnockClock = -1.f, FireSeconds = 0.f, Recent = 0.f, Quiet = 0.f, NextQuiet = 30.f, FailClock = 0.f, QuitClock = 0.f;
+	/** Outer windows (actor tag "Window"): from there a waving person can be seen. */
+	TArray<FBox> Windows;
+	FVector SignalHand[2] = {FVector::ZeroVector, FVector::ZeroVector};
+	float SignalTravel = 0.f, AirClock = 2.f;
+	bool bSignalled = false, bSignalHint = false;
 	bool bShelterReported = false, bRescued = false, bQuitting = false, bSearchNoticed = false;
 	UPROPERTY(Transient) TMap<TObjectPtr<AActor>, TObjectPtr<UAudioComponent>> WorldLoops;
 	TArray<TWeakObjectPtr<ACrisisFireSource>> Fires;

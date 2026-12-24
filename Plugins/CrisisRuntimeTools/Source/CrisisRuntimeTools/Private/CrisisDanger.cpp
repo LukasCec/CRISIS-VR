@@ -682,7 +682,7 @@ void ACrisisDangerSystem::UpdateWorldSound(float Dt)
 			(*Found)->SetVolumeMultiplier(Volume);
 		}
 	};
-	const bool bRun = IsRunning();
+	const bool bRun = IsRunning() && !bCalm;
 	TArray<TPair<double, ACrisisFireSource*>> Burning;
 	for (const TWeakObjectPtr<ACrisisFireSource>& F : Fires)
 	{
@@ -752,7 +752,7 @@ void ACrisisDangerSystem::Tick(float DeltaSeconds)
 	const bool bSlow = SlowClock >= 0.3f;
 	if (IsRunning() && !bCollapsed)
 	{
-		SpreadClock = FMath::Min(SpreadClock + DeltaSeconds, 2.f);
+		SpreadClock = bCalm ? 0.f : FMath::Min(SpreadClock + DeltaSeconds, 2.f);
 		while (SpreadClock >= 0.25f)
 		{
 			SpreadClock -= 0.25f;

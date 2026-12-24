@@ -7,6 +7,7 @@
 #include "CrisisDanger.h"
 #include "CrisisDoorHandleComponent.h"
 #include "CrisisFireFX.h"
+#include "CrisisMoment.h"
 #include "CrisisPerson.h"
 #include "CrisisProfile.h"
 #include "Engine/GameInstance.h"
@@ -230,21 +231,29 @@ void ACrisisGasPoint::Use()
 		Gas->PlayAt(Kind == ECrisisGasPointKind::Doorbell ? Gas->BellSound : Gas->ClickSound, GripPoint(), 0.8f);
 		if (!Gas->Spark(GripPoint(), Kind == ECrisisGasPointKind::Doorbell ? TEXT("DoorbellNearGas") : TEXT("ElectricalSwitchUsedNearGas")) && Kind == ECrisisGasPointKind::LightSwitch && Gas->GetDanger())
 		{
-			// it really switches the light of this room
-			const ACrisisDangerSystem* D = Gas->GetDanger();
-			const int32 Here = D->FindSpace(GripPoint() + GetActorForwardVector() * 30.f);
-			for (TActorIterator<AActor> It(GetWorld()); It; ++It)
-			{
-				if (It->ActorHasTag(TEXT("BuildingLight")) && Here != INDEX_NONE && D->FindSpace(It->GetActorLocation() - FVector(0, 0, 30)) == Here)
-				{
-					if (UPointLightComponent* L = It->FindComponentByClass<UPointLightComponent>())
-					{
-						L->SetVisibility(!bDone);
-					}
-				}
-			}
+			SwitchLight();
 		}
 		break;
+	}
+}
+
+void ACrisisGasPoint::SwitchLight()
+{
+	if (!Gas || !Gas->GetDanger())
+	{
+		return;
+	}
+	const ACrisisDangerSystem* D = Gas->GetDanger();
+	const int32 Here = D->FindSpace(GripPoint() + GetActorForwardVector() * 30.f);
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		if (It->ActorHasTag(TEXT("BuildingLight")) && Here != INDEX_NONE && D->FindSpace(It->GetActorLocation() - FVector(0, 0, 30)) == Here)
+		{
+			if (UPointLightComponent* L = It->FindComponentByClass<UPointLightComponent>())
+			{
+				L->SetVisibility(!bDone);
+			}
+		}
 	}
 }
 
@@ -388,6 +397,7 @@ void ACrisisGasController::PostInitializeComponents()
 	UGameInstance* GI = GetGameInstance();
 	WriteNumber(GI, TEXT("SelectedScenario"), 2);
 	WriteFlag(GI, TEXT("bScenarioSelectionValid"), true);
+	UCrisisProfile::ApplyGroupMode(GI);
 	if (ReadNumber(GI, TEXT("SelectedMode")) == 0)
 	{
 		WriteNumber(GI, TEXT("SelectedMode"), 1);
@@ -642,6 +652,57 @@ void ACrisisGasController::WindowOpened()
 	{
 		bVented = true;
 		Danger->ReportPerson(TEXT("VentilationOpened"));
+	}
+}
+
+void ACrisisGasController::Remember(FCrisisMoment& Out) const
+{
+	Out.Gas = Gas;
+	Out.bTap = bTapClosed;
+	Out.bMain = bMainClosed;
+	Out.bVented = bVented;
+	Out.bValveWarned = bValveWarned;
+	Out.Smell = SmellStage;
+	for (const TWeakObjectPtr<ACrisisGasPoint>& P : Points)
+	{
+		if (P.IsValid())
+		{
+			FCrisisMomentPoint& K = Out.Points.Add(P->GetFName());
+			K.bDone = P->bDone;
+			K.bWarned = P->bWarned;
+			K.Turned = P->Turned;
+			K.SparkClock = P->SparkClock;
+			K.Knocks = P->Knocks;
+		}
+	}
+}
+
+void ACrisisGasController::Recall(const FCrisisMoment& In)
+{
+	if (In.Gas.Num() == Gas.Num())
+	{
+		Gas = In.Gas;
+	}
+	bTapClosed = In.bTap;
+	bMainClosed = In.bMain;
+	bVented = In.bVented;
+	bValveWarned = In.bValveWarned;
+	SmellStage = In.Smell;
+	IntroClock = 2.f;      // the player already knows why they are here
+	for (const TWeakObjectPtr<ACrisisGasPoint>& P : Points)
+	{
+		if (const FCrisisMomentPoint* K = P.IsValid() ? In.Points.Find(P->GetFName()) : nullptr)
+		{
+			P->bDone = K->bDone;
+			P->bWarned = K->bWarned;
+			P->Turned = K->Turned;
+			P->SparkClock = K->SparkClock;
+			P->Knocks = K->Knocks;
+			if (K->bDone && P->Kind == ECrisisGasPointKind::LightSwitch)
+			{
+				P->SwitchLight();
+			}
+		}
 	}
 }
 

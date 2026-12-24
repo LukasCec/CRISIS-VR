@@ -2,10 +2,14 @@
 #include "CrisisLanguage.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/LightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "CrisisDoorHandleComponent.h"
+#include "CrisisErrand.h"
+#include "CrisisExtinguisherComponent.h"
 #include "CrisisPerson.h"
+#include "Engine/Light.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -27,6 +31,11 @@ void ACrisisTutorial::SetLocked(AActor* Door, bool bLocked)
 	{
 		return;
 	}
+	if (const ALight* Lamp = Cast<ALight>(Door))
+	{
+		Lamp->GetLightComponent()->SetVisibility(!bLocked);
+		return;
+	}
 	if (UFunction* F = Door->FindFunction(TEXT("SetLocked")))
 	{
 		FStructOnScope Args(F);
@@ -42,6 +51,18 @@ void ACrisisTutorial::SetLocked(AActor* Door, bool bLocked)
 	if (UCrisisDoorHandleComponent* H = Door->FindComponentByClass<UCrisisDoorHandleComponent>())
 	{
 		H->SetDoorLocked(bLocked);
+	}
+}
+
+void ACrisisTutorial::SetReady(AActor* Target, bool bReady)
+{
+	if (Cast<ACrisisPerson>(Target))
+	{
+		Target->SetActorTickEnabled(bReady);
+	}
+	else if (const FBoolProperty* P = Target ? FindFProperty<FBoolProperty>(Target->GetClass(), TEXT("bInteractionEnabled")) : nullptr)
+	{
+		P->SetPropertyValue_InContainer(Target, bReady);
 	}
 }
 
@@ -141,6 +162,26 @@ bool ACrisisTutorial::IsDoing(const FCrisisTutorialStep& S, const FVector& Head,
 		const ACrisisPerson* P = Cast<ACrisisPerson>(S.Target);
 		return P && P->State == ECrisisPersonState::Following;
 	}
+	case ECrisisTutorialKind::Sort:
+	{
+		const ACrisisErrand* E = Cast<ACrisisErrand>(S.Target);
+		return E && E->Done >= E->Folders.Num();
+	}
+	case ECrisisTutorialKind::Press:
+	{
+		const FBoolProperty* P = S.Target ? FindFProperty<FBoolProperty>(S.Target->GetClass(), TEXT("bAlreadyInteracted")) : nullptr;
+		return P && P->GetPropertyValue_InContainer(S.Target);
+	}
+	case ECrisisTutorialKind::Spray:
+	{
+		const UCrisisExtinguisherComponent* E = S.Target ? S.Target->FindComponentByClass<UCrisisExtinguisherComponent>() : nullptr;
+		if (!E || !E->bSpraying)
+		{
+			return false;
+		}
+		const FVector From = E->GetNozzleLocation(), Way = E->GetNozzleForward() * E->SprayRange;
+		return FMath::LineBoxIntersection(FBox(S.AreaMin, S.AreaMax), From, From + Way, Way);
+	}
 	}
 	return false;
 }
@@ -163,6 +204,7 @@ void ACrisisTutorial::Tick(float DeltaSeconds)
 			for (const FCrisisTutorialStep& S : Steps)
 			{
 				SetLocked(S.Unlocks, true);
+				SetReady(S.Kind == ECrisisTutorialKind::Person || S.Kind == ECrisisTutorialKind::Press ? S.Target.Get() : nullptr, false);
 			}
 		}
 		return;
@@ -197,6 +239,11 @@ void ACrisisTutorial::Tick(float DeltaSeconds)
 	++Current;
 	if (Steps.IsValidIndex(Current))
 	{
+		if (Steps[Current].Board.Equals(Steps[Current - 1].Board, 1.f))
+		{
+			Texts[Current - 1]->SetVisibility(false, true);      // the same place on the wall
+		}
+		SetReady(Steps[Current].Target, true);
 		ShowBoard(Current, false);
 	}
 	else
